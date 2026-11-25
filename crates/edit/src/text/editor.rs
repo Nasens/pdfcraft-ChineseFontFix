@@ -32,7 +32,7 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
     let p = page_dict(doc, page)?;
     let resources = p.dict.get(b"Resources").and_then(|o| doc.dict(o)).unwrap_or_default();
     let fonts = resources.get(b"Font").and_then(|o| doc.dict(o)).unwrap_or_default();
-    let mut budget = 32_usize << 20;
+    let mut budget = 2 * pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES;
     // Every program decoded counts, usable or not, so aliases of one program can't repeat the work.
     let mut decode = DecodeBudget::new(2 * budget, 0);
     let mut result = Vec::new();
@@ -85,8 +85,9 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
 /// Load an explicit full face into this page's resources. Nothing on the page is replaced;
 /// the new resource can complete matching source subsets or be chosen in a text style.
 pub fn register_text_font(doc: &mut Document, page: usize, bytes: &[u8]) -> Result<String, EditError> {
-    pdfcraft_fonts::embedding::validate_document_input(bytes).map_err(EditError::Invalid)?;
-    let (_, postscript) = pdfcraft_fonts::embedding::names(bytes).map_err(EditError::Invalid)?;
+    let program = pdfcraft_fonts::collection::standalone(bytes, 0).map_err(EditError::Invalid)?;
+    let bytes = program.as_ref();
+    let (_, postscript) = pdfcraft_fonts::embedding::document_input_names(bytes).map_err(EditError::Invalid)?;
     let p = page_dict(doc, page)?;
     let mut resources = p.dict.get(b"Resources").and_then(|o| doc.dict(o)).unwrap_or_default();
     let mut fonts = resources.get(b"Font").and_then(|o| doc.dict(o)).unwrap_or_default();

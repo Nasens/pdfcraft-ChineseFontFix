@@ -24,6 +24,13 @@ mod files;
 mod save;
 mod view;
 
+/// Results returned by operations that create a resource or prepare grouped text.
+#[derive(Default)]
+pub struct EditReport {
+    pub prepared: Option<pdfcraft_edit::text::forms::Preparation>,
+    pub font_resource: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Session {
     pub(crate) docs: Vec<Document>,

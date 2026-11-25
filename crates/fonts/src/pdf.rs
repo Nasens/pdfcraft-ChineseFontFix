@@ -116,7 +116,7 @@ pub fn embedded_sfnt(doc: &Document, font: &Dict) -> Option<Vec<u8>> {
 }
 
 /// The largest embedded sfnt program read for the editor.
-const MAX_SFNT: usize = 16 << 20;
+const MAX_SFNT: usize = crate::embedding::MAX_DOCUMENT_FONT_BYTES;
 
 /// [`embedded_sfnt`], decoding against `budget`, which an enumeration of a page's fonts shares:
 /// each program decoded is charged whether or not it turns out to be usable, and so are the
@@ -918,7 +918,7 @@ impl Metrics {
     }
 
     /// The metrics of `font`. Each stream they come from decodes within its own limit (16 MiB for
-    /// a CMap or a program, 4 MiB for a Type 3 font's glyph descriptions together), and again on
+    /// a CMap, 32 MiB for a font program, 4 MiB for a Type 3 font's glyph descriptions together), and again on
     /// every call: a caller that reads many fonts, or one font many times, shares an allowance
     /// through [`Metrics::from_dict_within`].
     pub fn from_dict(doc: &Document, font: &Dict) -> Self {
@@ -1650,7 +1650,7 @@ fn uppercase_hex_forms(name: &str) -> bool {
 
 /// The names a version 2.0 `post` table spells out, in order, read once. `Post::glyph_name` walks
 /// this data from its start for each glyph it is asked about, which over a font program of up to
-/// 16 MiB, asked about 256 codes, is work an untrusted file can make large. Reading stops at the
+/// 32 MiB, asked about 256 codes, is work an untrusted file can make large. Reading stops at the
 /// first name that can't be read, as each lookup would.
 fn post_custom_names<'a>(post: &skrifa::raw::tables::post::Post<'a>) -> Vec<&'a str> {
     post.string_data().map(|names| names.iter().map_while(|name| name.ok().map(|n| n.as_str())).collect()).unwrap_or_default()

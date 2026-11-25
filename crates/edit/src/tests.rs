@@ -9440,6 +9440,21 @@ fn page_font_programs(doc: &Document) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
 }
 
 #[test]
+fn missing_han_in_a_selected_subset_round_trips_without_replacing_its_existing_glyphs() {
+    if !pdfcraft_fonts::CRAFT_FONTS.iter().any(|f| f.family == "LXGW WenKai Lite") {
+        return;
+    }
+    let style = text::BlockStyle { resource: Some("F3".into()), width: Some(300.0), ..Default::default() };
+    let mut doc = text_page("BT /F3 12 Tf 72 700 Td (ab) Tj ET");
+    for draft in ["ab的编辑", "ab的编辑，改好。"] {
+        text::rewrite_block(&mut doc, 0, 0, Some(draft), &style).unwrap();
+        doc = reopen(&doc);
+        assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].editor_text, draft);
+        assert!(text::text_lines(&doc, 0).unwrap().iter().any(|line| line.font == "F3" && line.text.contains("ab")));
+    }
+}
+
+#[test]
 fn a_new_character_comes_from_the_source_fonts_own_embedded_program() {
     let inter = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
     for (content, from, to) in [

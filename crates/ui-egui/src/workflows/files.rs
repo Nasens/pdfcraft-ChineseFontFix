@@ -17,6 +17,7 @@ use crate::PdfCraftApp;
 pub enum FilePurpose {
     TextFont {
         page: usize,
+        index: u32,
     },
     Combine,
     InsertPages,
@@ -74,7 +75,7 @@ pub(crate) struct InstalledFonts {
 fn picker_request(purpose: FilePurpose, multiple: bool) -> PickRequest {
     let request = if multiple { PickRequest::open_many(purpose.key()) } else { PickRequest::open(purpose.key()) };
     match purpose {
-        FilePurpose::TextFont { .. } => request.filter("TrueType / OpenType font", &["ttf", "otf"]),
+        FilePurpose::TextFont { .. } => request.filter("TrueType / OpenType font", &["ttf", "otf", "ttc", "otc"]),
         FilePurpose::RedactWords => request.filter(tl!("Text"), &["txt"]),
         FilePurpose::CreateMultiple | FilePurpose::CreateMultipleSeparate | FilePurpose::InsertPages | FilePurpose::Combine => {
             let all: Vec<&str> = std::iter::once("pdf").chain(pdfcraft_engine::CONVERTIBLE).collect();
@@ -249,7 +250,7 @@ impl PdfCraftApp {
                 use std::io::Read;
                 std::fs::File::open(p).and_then(|f| {
                     let mut bytes = Vec::new();
-                    f.take((16 << 20) + 1).read_to_end(&mut bytes)?;
+                    f.take(pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES as u64 + 1).read_to_end(&mut bytes)?;
                     Ok(bytes)
                 })
             } else {
@@ -348,23 +349,27 @@ impl PdfCraftApp {
     /// Use picked files (also the entry point for tests and automation).
     pub fn use_files(&mut self, ctx: &egui::Context, purpose: FilePurpose, files: Vec<(String, Vec<u8>)>) {
         match purpose {
-            FilePurpose::TextFont { page } => {
+            FilePurpose::TextFont { page, index } => {
                 let Some((_, bytes)) = files.into_iter().next() else { return };
-                let bytes = Arc::new(bytes);
-                if !self.apply_edit(ctx, Edit::RegisterTextFont { page, bytes: bytes.clone() }) {
+                let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index) {
+                    Ok(std::borrow::Cow::Borrowed(_)) => bytes,
+                    Ok(std::borrow::Cow::Owned(font)) => font,
+                    Err(e) => {
+                        self.notify_fmt("Couldn't load document font: {e}", &[("e", &e)]);
+                        return;
+                    }
+                };
+                let Some(resource) =
+                    self.apply_edit_reporting(ctx, Edit::RegisterTextFont { page, bytes: Arc::new(bytes) }).and_then(|r| r.font_resource)
+                else {
                     return;
-                }
-                let Some((index, id)) = self.active_ids() else { return };
+                };
+                let Some((index, _)) = self.active_ids() else { return };
                 let Some(mut ed) = self.views.get(index).and_then(|v| v.session.line_editor.clone()).filter(|ed| ed.page == page) else { return };
                 // The font just loaded is the one the user wants: apply it to the paragraph, as
                 // choosing it from the document-font menu does, instead of only registering it (#2591).
-                let resource = self.session.get(id).and_then(|doc| {
-                    doc.text_editor_fonts(page).into_iter().find(|f| f.bytes == *bytes && !f.resource.starts_with("PCApproved")).map(|f| f.resource)
-                });
-                if resource.is_some() {
-                    ed.font_resource = resource;
-                    self.apply_line_format(ctx, index, ed);
-                }
+                ed.font_resource = Some(resource);
+                self.apply_line_format(ctx, index, ed);
             }
             FilePurpose::Combine => self.stage_combine(files),
             FilePurpose::InsertPages => self.insert_files(ctx, files),
@@ -921,7 +926,7 @@ mod tests {
     }
 
     fn font(name: &str) -> pdfcraft_engine::text_fonts::FontFile {
-        pdfcraft_engine::text_fonts::FontFile { path: format!("{name}.ttf").into(), family: name.into(), face: name.into() }
+        pdfcraft_engine::text_fonts::FontFile { index: 0, path: format!("{name}.ttf").into(), family: name.into(), face: name.into() }
     }
 
     #[test]

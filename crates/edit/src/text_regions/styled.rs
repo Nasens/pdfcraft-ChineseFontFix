@@ -37,43 +37,51 @@ struct FontResolver<'a> {
 
 impl FontResolver<'_> {
     fn encodable_font(&mut self, source: &TextLine, text: &str, requested: Option<&str>) -> Result<Option<String>, EditError> {
-        if let Some(resource) = requested {
-            if !self.metrics.get(resource).is_some_and(|metrics| source_encodes(metrics, text)) {
+        let resource = requested.unwrap_or(&source.font);
+        let selected = self.metrics.get(resource);
+        if selected.is_some_and(|metrics| source_encodes(metrics, text)) {
+            return Ok(Some(resource.to_owned()));
+        }
+        if requested.is_some() {
+            if selected.is_none() {
+                return Err(EditError::Invalid(format!("unknown font resource {resource}")));
+            }
+            if !text.chars().all(super::super::fallback::chinese_character) {
                 return Err(EditError::Invalid(format!(
                     "the selected font resource {resource} cannot show U+{:04X}",
                     text.chars().next().map_or(0, u32::from)
                 )));
             }
-            return Ok(Some(resource.to_owned()));
         }
-        if self.metrics.get(&source.font).is_some_and(|metrics| source_encodes(metrics, text)) {
-            return Ok(Some(source.font.clone()));
-        }
-        if let Some((name, _)) = self.metrics.iter().find(|(_, metrics)| {
-            pdfcraft_fonts::embedding::face_key(&metrics.base_font) == pdfcraft_fonts::embedding::face_key(&source.base_font)
-                && source_encodes(metrics, text)
-        }) {
+        // Complete the actual selected subset before trying an outline fallback.
+        let family_name = selected.map_or(source.base_font.as_str(), |metrics| metrics.base_font.as_str());
+        let family_key = pdfcraft_fonts::embedding::face_key(family_name);
+        if let Some((name, _)) = self
+            .metrics
+            .iter()
+            .find(|(_, metrics)| pdfcraft_fonts::embedding::face_key(&metrics.base_font) == family_key && source_encodes(metrics, text))
+        {
             return Ok(Some(name.clone()));
         }
         if let Some(face) =
-            pdfcraft_fonts::embedding::matching_faces(&source.base_font).into_iter().find(|face| pdfcraft_fonts::embedding::covers(face.bytes, text))
+            pdfcraft_fonts::embedding::matching_faces(family_name).into_iter().find(|face| pdfcraft_fonts::embedding::covers(face.bytes, text))
         {
             return self.embed_face(face.name(), face.bytes, face.family, "the full source font could not be loaded").map(Some);
         }
         let Some(bytes) = self
             .programs
-            .entry(source.font.clone())
-            .or_insert_with(|| source_program(self.doc, self.fonts, &source.font).map(std::sync::Arc::new))
+            .entry(resource.to_owned())
+            .or_insert_with(|| source_program(self.doc, self.fonts, resource).map(std::sync::Arc::new))
             .clone()
             .filter(|bytes| pdfcraft_fonts::embedding::covers(bytes, text))
         else {
             return Ok(None);
         };
-        let key = format!("source {}", source.font);
+        let key = format!("source {resource}");
         if let Some(name) = self.full_faces.get(&key) {
             return Ok(Some(name.clone()));
         }
-        let family = pdfcraft_fonts::embedding::names(&bytes).map_or_else(|_| source.base_font.clone(), |(family, _)| family);
+        let family = pdfcraft_fonts::embedding::names(&bytes).map_or_else(|_| family_name.to_owned(), |(family, _)| family);
         self.embed_face(key, &bytes, &family, "the source font could not be loaded").map(Some)
     }
 
@@ -117,7 +125,7 @@ struct LegacyFace {
 }
 
 /// What one edit may decode of its THSarabunPSK subsets' font data: their programs (each at most
-/// 16 MiB), which it keeps, and the streams of the metrics read to measure them and to adapt their
+/// 32 MiB), which it keeps, and the streams of the metrics read to measure them and to adapt their
 /// programs' cmaps: their CMaps and glyph maps, and a subset's program again, for which of its
 /// glyphs have outlines. A page may name many of them. The metrics read to find the subsets among
 /// the page's fonts aren't charged to it.

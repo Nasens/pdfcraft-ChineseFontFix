@@ -9,6 +9,7 @@
 
 #[cfg(test)]
 mod cjk_scripts;
+pub mod collection;
 mod craft;
 pub mod embedding;
 pub mod fallback;

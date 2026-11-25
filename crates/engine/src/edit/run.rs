@@ -291,7 +291,7 @@ pub(crate) struct EditCtx {
     pub(crate) redaction_identification: pdfcraft_redact::Identification,
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for
     /// [`Session::prepare_text`](crate::Session::prepare_text).
-    pub(crate) prepared: Option<pdfcraft_edit::text::forms::Preparation>,
+    pub(crate) report: crate::EditReport,
 }
 
 impl EditCtx {
@@ -344,7 +344,7 @@ impl EditCtx {
             redaction_marks: Vec::new(),
             redaction_elsewhere: None,
             redaction_identification: pdfcraft_redact::Identification::default(),
-            prepared: None,
+            report: crate::EditReport::default(),
         }
     }
 
@@ -945,10 +945,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
                     result.refused.first().cloned().unwrap_or_else(|| "this page has no supported grouped text to prepare".into()),
                 ));
             }
-            cx.prepared = Some(result);
+            cx.report.prepared = Some(result);
         }
         Edit::RegisterTextFont { page, bytes } => {
-            pdfcraft_edit::text::register_text_font(doc, *page, bytes)?;
+            cx.report.font_resource = Some(pdfcraft_edit::text::register_text_font(doc, *page, bytes)?);
         }
         Edit::MarkDecorative { figure } => {
             let r = pdfcraft_cos::ObjRef::new(*figure, doc.generation(*figure));

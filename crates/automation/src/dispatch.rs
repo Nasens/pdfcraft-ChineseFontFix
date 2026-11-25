@@ -551,7 +551,7 @@ impl Automation {
                 } else {
                     pdfcraft_engine::text_fonts::installed_directories()
                 };
-                json!({"fonts": pdfcraft_engine::text_fonts::discover(&roots).into_iter().map(|f| json!({"path":f.path,"family":f.family,"font":f.face})).collect::<Vec<_>>()})
+                json!({"fonts": pdfcraft_engine::text_fonts::discover(&roots).into_iter().map(|f| json!({"path":f.path,"face_index":f.index,"family":f.family,"font":f.face})).collect::<Vec<_>>()})
             }
             "text_font_import" => {
                 let page = self.page(&a)?;
@@ -559,21 +559,22 @@ impl Automation {
                 let file = std::fs::File::open(&path).map_err(failed)?;
                 use std::io::Read;
                 let mut bytes = Vec::new();
-                file.take((16 << 20) + 1).read_to_end(&mut bytes).map_err(failed)?;
-                if bytes.len() > 16 << 20 {
-                    return Err(ToolError::InvalidArgs("font input exceeds 16 MiB".into()));
+                file.take(pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+                if bytes.len() > pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES {
+                    return Err(ToolError::InvalidArgs("font input exceeds 32 MiB".into()));
                 }
-                let before: Vec<_> = self.doc(&a)?.text_editor_fonts(page).into_iter().map(|f| f.resource).collect();
-                let mut out = self.apply(&a, Edit::RegisterTextFont { page, bytes: Arc::new(bytes) })?;
-                let added = self
-                    .doc(&a)?
-                    .text_editor_fonts(page)
-                    .into_iter()
-                    .find(|f| !before.contains(&f.resource) && !f.resource.starts_with("PCApproved"));
-                if let Some(f) = added {
-                    out["resource"] = json!(f.resource);
-                    out["font"] = json!(f.face);
-                }
+                let index = u32::try_from(a.opt_int("face_index")?.unwrap_or(0)).map_err(|_| failed("invalid font face index"))?;
+                let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index).map_err(failed)? {
+                    std::borrow::Cow::Borrowed(_) => bytes,
+                    std::borrow::Cow::Owned(font) => font,
+                };
+                let (_, name) = pdfcraft_fonts::embedding::names(&bytes).map_err(failed)?;
+                let id = self.doc(&a)?.id;
+                let report = self.session.apply_reporting(id, Edit::RegisterTextFont { page, bytes: Arc::new(bytes) }).map_err(failed)?;
+                let mut out = self.applied(&a)?;
+                out["resource"] = json!(report.font_resource);
+                out["font"] = json!(name);
+                out["face_index"] = json!(index);
                 out
             }
             "text_fonts" => {

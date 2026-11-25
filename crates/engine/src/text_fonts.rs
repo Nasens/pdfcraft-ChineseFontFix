@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub struct FontFile {
     pub path: PathBuf,
+    pub index: u32,
     pub family: String,
     pub face: String,
 }
@@ -15,14 +16,14 @@ pub fn installed_directories() -> Vec<PathBuf> {
 }
 
 /// Bounded scan with resolved roots and no descendant symlinks.
-/// Only standalone, openly licensed, embeddable faces are listed.
+/// Only faces eligible for editable embedding are listed.
 /// The caller controls roots (automation resolves confinement before calling this).
 pub fn discover(roots: &[PathBuf]) -> Vec<FontFile> {
-    discover_budgeted(roots, 64u64 << 20)
+    discover_budgeted(roots, 512u64 << 20)
 }
 
 /// Bounded scan with resolved roots and no descendant symlinks. `budget` caps the total
-/// size of the fonts listed: a rejected file (unreadable, not openly licensed, a duplicate)
+/// size of the fonts listed: a rejected file (unreadable, not embeddable, a duplicate)
 /// does not spend it. Every file read
 /// counts against four times the budget, so a folder of unusable fonts cannot stall the scan.
 pub fn discover_budgeted(roots: &[PathBuf], mut budget: u64) -> Vec<FontFile> {
@@ -52,7 +53,7 @@ pub fn discover_budgeted(roots: &[PathBuf], mut budget: u64) -> Vec<FontFile> {
                 sorted_children.sort();
                 pending.extend(sorted_children.into_iter().rev().map(|p| (p, depth + 1)));
             }
-        } else if meta.is_file() && meta.len() <= (16 << 20) && font_extension(&path) {
+        } else if meta.is_file() && meta.len() <= pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES as u64 && font_extension(&path) {
             if meta.len() > budget || meta.len() > read_allowance {
                 continue;
             }
@@ -62,15 +63,17 @@ pub fn discover_budgeted(roots: &[PathBuf], mut budget: u64) -> Vec<FontFile> {
             if read.is_err() || bytes.len() != meta.len() as usize {
                 continue;
             }
-            if pdfcraft_fonts::embedding::validate_document_input(&bytes).is_err() {
-                continue;
-            }
-            if let Ok((family, face)) = pdfcraft_fonts::embedding::names(&bytes) {
-                let key = font_content_key(&bytes);
-                if seen_face_content.insert((face.clone(), key)) {
-                    budget = budget.saturating_sub(meta.len());
-                    files.push(FontFile { path, family, face });
+            let key = font_content_key(&bytes);
+            let before = files.len();
+            for index in 0..pdfcraft_fonts::collection::face_count(&bytes) {
+                if let Ok((family, face)) = pdfcraft_fonts::embedding::document_face_names(&bytes, index)
+                    && seen_face_content.insert((index, key))
+                {
+                    files.push(FontFile { path: path.clone(), index, family, face });
                 }
+            }
+            if files.len() != before {
+                budget = budget.saturating_sub(meta.len());
             }
         }
     }
@@ -85,12 +88,33 @@ fn font_content_key(bytes: &[u8]) -> (usize, u64) {
     (bytes.len(), h.finish())
 }
 fn font_extension(path: &Path) -> bool {
-    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| ["ttf", "otf", "ttc", "otc"].iter().any(|ext| e.eq_ignore_ascii_case(ext)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_lists_large_collection_faces_and_charges_the_file_once() {
+        let root = std::env::temp_dir().join(format!("pdfcraft-collection-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Both indices share one sfnt. Padding makes the file exceed the old single-file cap.
+        let mut ttc = b"ttcf\x00\x01\x00\x00\x00\x00\x00\x02\x00\x00\x00\x14\x00\x00\x00\x14".to_vec();
+        let face = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+        ttc.extend_from_slice(face);
+        let tables = u16::from_be_bytes([face[4], face[5]]) as usize;
+        for entry in ttc[32..][..16 * tables].chunks_exact_mut(16) {
+            let pos = u32::from_be_bytes(entry[8..12].try_into().unwrap());
+            entry[8..12].copy_from_slice(&(20 + pos).to_be_bytes());
+        }
+        ttc.resize((16 << 20) + 1, 0);
+        std::fs::write(root.join("faces.ttc"), &ttc).unwrap();
+        let found = discover_budgeted(std::slice::from_ref(&root), ttc.len() as u64);
+        std::fs::remove_dir_all(&root).unwrap();
+        let faces: Vec<_> = found.iter().map(|f| (f.face.as_str(), f.index)).collect();
+        assert_eq!(faces, [("Inter-Regular", 0), ("Inter-Regular", 1)]);
+    }
 
     #[cfg(unix)]
     #[test]

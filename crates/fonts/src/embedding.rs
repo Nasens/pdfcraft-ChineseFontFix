@@ -15,9 +15,12 @@ use craft_pdf::fonts::wire::{
     build_type0_font_dict, font_program_stream,
 };
 
+/// Maximum size of a standalone document font on import and subsequent reads.
+pub const MAX_DOCUMENT_FONT_BYTES: usize = 32 << 20;
+
 /// Compare PDF subset/PostScript names with the full face's family name.
 pub fn face_key(name: &str) -> String {
-    name.rsplit('+').next().unwrap_or(name).chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect()
+    name.rsplit('+').next().unwrap_or(name).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// Full, approved faces of the source family. This never silently selects another family.
@@ -33,9 +36,12 @@ pub fn covers(bytes: &[u8], text: &str) -> bool {
 
 /// Names come from the program, never a caller's guessed family.
 pub fn names(bytes: &[u8]) -> Result<(String, String), String> {
-    use skrifa::string::StringId;
     validate(bytes)?;
-    let f = FontRef::new(bytes).map_err(|e| e.to_string())?;
+    face_names(&FontRef::new(bytes).map_err(|e| e.to_string())?)
+}
+
+fn face_names(f: &FontRef) -> Result<(String, String), String> {
+    use skrifa::string::StringId;
     let name = |id| {
         f.localized_strings(id)
             .find(|s| s.language() == Some("en"))
@@ -48,25 +54,43 @@ pub fn names(bytes: &[u8]) -> Result<(String, String), String> {
     Ok((family, postscript))
 }
 
-/// A selected external font is document input. Require its own open-licence declaration;
-/// never turn a proprietary system-interface fallback into an exported PDF font.
+/// Validate a font explicitly selected for the document. System interface fonts stay separate.
 pub fn validate_document_input(bytes: &[u8]) -> Result<(), String> {
+    document_input_names(bytes).map(|_| ())
+}
+
+/// Names of a standalone font that can be embedded in an editable document.
+pub fn document_input_names(bytes: &[u8]) -> Result<(String, String), String> {
+    document_face_names(bytes, 0)
+}
+
+/// Inspect one face in place so listing a collection never copies its glyph programs.
+pub fn document_face_names(bytes: &[u8], index: u32) -> Result<(String, String), String> {
     use skrifa::string::StringId;
-    let (family, _) = names(bytes)?;
+    if bytes.len() > MAX_DOCUMENT_FONT_BYTES {
+        return Err("the selected font exceeds 32 MiB".into());
+    }
+    let f = FontRef::from_index(bytes, index).map_err(|e| e.to_string())?;
+    validate_face(&f)?;
+    let (family, face) = face_names(&f)?;
     let key = face_key(&family);
     if ["sourcehan", "sourceserif", "sourcesans", "notosanscjk", "notoserifcjk"].iter().any(|n| key.starts_with(n)) {
         return Err("this font family is excluded by the project's asset policy".into());
     }
-    let f = FontRef::new(bytes).map_err(|e| e.to_string())?;
     // An Adobe scan that could not finish fails closed, like a match.
     if any_name_record(&f, &[StringId::COPYRIGHT_NOTICE, StringId::MANUFACTURER], |t| t.to_ascii_lowercase().contains("adobe")) != Some(false) {
         return Err("Adobe-authored font assets are excluded by the project's asset policy".into());
     }
+    // validate() already rejected restricted, preview/print-only and bitmap-only
+    // programs. A full program also respects the no-subsetting bit.
+    if f.os2().is_ok_and(|table| matches!(table.fs_type() & !0x0100, 0 | 0x0008)) {
+        return Ok((family, face));
+    }
     let licences = ["SIL OPEN FONT", "SIL Open Font", "Apache License", "Ubuntu Font Licence", "Bitstream Vera", "MIT License"];
     if any_name_record(&f, &[StringId::LICENSE_DESCRIPTION], |t| licences.iter().any(|l| t.contains(l))) != Some(true) {
-        return Err("select an openly licensed font whose name table declares its licence (OFL, Apache, Ubuntu, Bitstream Vera or MIT)".into());
+        return Err("select a font with editable embedding permissions or a supported open licence in its name table".into());
     }
-    Ok(())
+    Ok((family, face))
 }
 
 /// Name-table text one policy check reads in all.
@@ -94,10 +118,14 @@ fn any_name_record(font: &FontRef, ids: &[skrifa::string::StringId], found: impl
 
 /// Validate before allocating any PDF objects, so an invalid font cannot partly mutate a doc.
 pub fn validate(bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() > 16 << 20 {
-        return Err("the selected font exceeds 16 MiB".into());
+    if bytes.len() > MAX_DOCUMENT_FONT_BYTES {
+        return Err("the selected font exceeds 32 MiB".into());
     }
     let font = FontRef::new(bytes).map_err(|_| "select a standalone TrueType/OpenType font (not a font collection)")?;
+    validate_face(&font)
+}
+
+fn validate_face(font: &FontRef) -> Result<(), String> {
     if font.fvar().is_ok() {
         return Err("select a static instance of this variable font before embedding".into());
     }
@@ -341,6 +369,26 @@ mod tests {
         embed(&mut doc, &mut second, bytes, "Inter").unwrap();
         assert_eq!(doc.scan_objects().filter(|(_, o)| matches!(o.as_ref(), Object::Stream(s) if s.dict.get(b"PCFullFont").is_some())).count(), 1);
         assert_eq!(face_key("ABCDEF+Droid-Sans-Fallback"), face_key("Droid Sans Fallback"));
+        assert_ne!(face_key("ABCDEF+宋体"), face_key("黑体"));
+    }
+
+    #[test]
+    fn editable_system_fonts_do_not_need_a_name_table_license_declaration() {
+        let mut bytes = include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec();
+        let f = FontRef::new(&bytes).unwrap();
+        let offset = |tag: &[u8; 4]| f.table_directory().table_records().iter().find(|r| &r.tag().to_be_bytes() == tag).unwrap().offset() as usize;
+        let flags = offset(b"OS/2") + 8;
+        let names = offset(b"name");
+        let count = usize::from(u16::from_be_bytes([bytes[names + 2], bytes[names + 3]]));
+        for record in bytes[names + 6..names + 6 + count * 12].chunks_exact_mut(12) {
+            if record[6..8] == 13u16.to_be_bytes() {
+                record[6..8].copy_from_slice(&256u16.to_be_bytes());
+            }
+        }
+        for (flag, allowed) in [(0u16, true), (8, true), (0x108, true), (2, false), (4, false), (0x208, false)] {
+            bytes[flags..flags + 2].copy_from_slice(&flag.to_be_bytes());
+            assert_eq!(validate_document_input(&bytes).is_ok(), allowed, "fsType {flag:#06x}");
+        }
     }
 
     #[test]

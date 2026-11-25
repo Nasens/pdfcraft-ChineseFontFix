@@ -390,7 +390,7 @@ fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraf
         ];
         match installed {
             None => more.push(HostFontRow::notice(tl!("Finding document fonts…").to_string())),
-            Some([]) => more.push(HostFontRow::notice(tl!("No openly licensed document fonts found. Load a font file.").to_string())),
+            Some([]) => more.push(HostFontRow::notice(tl!("No embeddable document fonts found. Load a static font file.").to_string())),
             Some(_) => {}
         }
         groups.push(more);
@@ -398,23 +398,17 @@ fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraf
     groups
 }
 
-/// The face's style as the picker's style rows name it: the face without its family's name.
-#[cfg(not(target_arch = "wasm32"))]
-fn face_style(font: &pdfcraft_engine::text_fonts::FontFile) -> &str {
-    font.face.strip_prefix(font.family.as_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&font.face)
-}
-
-/// The installed font file of `family`, in `style` when one is given: the face of that style, else
-/// the family's plain face, else its first.
+/// Resolve the name and style from the same catalogue that drew the picker. A localized
+/// family name or a collection's second face can share neither name with its file.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_installed<'a>(
-    files: &'a [pdfcraft_engine::text_fonts::FontFile],
+    installed: &'a crate::files::InstalledFonts,
     family: &str,
     style: Option<&str>,
 ) -> Option<&'a pdfcraft_engine::text_fonts::FontFile> {
-    let of_family = || files.iter().filter(|f| f.family == family);
-    let wanted = style.and_then(|style| of_family().find(|f| face_style(f) == style || f.face == style));
-    wanted.or_else(|| of_family().find(|f| f.face == f.family || face_style(f) == "Regular")).or_else(|| of_family().next())
+    let (chosen, _) = installed.catalog.resolve(family, style.unwrap_or("Regular"))?;
+    let path = chosen.path.as_ref()?;
+    installed.files.iter().find(|f| &f.path == path && f.index == chosen.index)
 }
 
 /// Format text for `target`, and its edits applied. The colour swatch's request opens the app's
@@ -726,7 +720,7 @@ fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEdit
                     ed.choose_family(f);
                     changed = true;
                 }
-                FontPick::Load => app.pick_files(crate::files::FilePurpose::TextFont { page: ed.page }, false),
+                FontPick::Load => app.pick_files(crate::files::FilePurpose::TextFont { page: ed.page, index: 0 }, false),
                 FontPick::Reload => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let _ = app.installed_document_fonts(true);
@@ -739,9 +733,11 @@ fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEdit
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(family) = family {
-        let path = app.installed_document_fonts(false).and_then(|i| pick_installed(&i.files, &family, style.as_deref()).map(|f| f.path.clone()));
-        if let Some(path) = path {
-            app.use_paths(ctx, crate::files::FilePurpose::TextFont { page: ed.page }, &[path]);
+        let selected = app.installed_document_fonts(false).and_then(|i| pick_installed(i, &family, style.as_deref())).cloned();
+        if let Some(font) = selected {
+            app.use_paths(ctx, crate::files::FilePurpose::TextFont { page: ed.page, index: font.index }, &[font.path]);
+        } else {
+            app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", &family)]);
         }
     }
     #[cfg(target_arch = "wasm32")]
