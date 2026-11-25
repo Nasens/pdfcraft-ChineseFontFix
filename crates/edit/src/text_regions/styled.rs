@@ -46,7 +46,7 @@ impl FontResolver<'_> {
             if selected.is_none() {
                 return Err(EditError::Invalid(format!("unknown font resource {resource}")));
             }
-            if !text.chars().all(super::super::fallback::chinese_character) {
+            if !text.chars().all(pdfcraft_fonts::chinese_character) {
                 return Err(EditError::Invalid(format!(
                     "the selected font resource {resource} cannot show U+{:04X}",
                     text.chars().next().map_or(0, u32::from)

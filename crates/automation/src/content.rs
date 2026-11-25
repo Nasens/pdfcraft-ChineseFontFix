@@ -57,12 +57,13 @@ fn style(a: &Args, t: &mut AddedText) -> Result<()> {
         t.size = s;
     }
     if let Some(f) = a.opt_str("font")? {
-        t.family = match f.to_ascii_lowercase().as_str() {
+        t.set_family(match f.to_ascii_lowercase().as_str() {
             "helvetica" | "sans" | "arial" => FontFamily::Helvetica,
             "times" | "serif" => FontFamily::Times,
             "courier" | "mono" | "monospace" => FontFamily::Courier,
-            other => return Err(bad(format!("unknown font {other:?} (helvetica, times, courier)"))),
-        };
+            "wenkai" | "lxgw wenkai lite" => FontFamily::WenKai,
+            other => return Err(bad(format!("unknown font {other:?} (helvetica, times, courier, wenkai)"))),
+        });
     }
     if let Some(b) = a.opt_bool("bold")? {
         t.bold = b;

@@ -12,6 +12,7 @@ pub enum Family {
     Helvetica,
     Times,
     Courier,
+    WenKai,
 }
 
 impl Family {
@@ -19,6 +20,7 @@ impl Family {
         match self {
             Family::Helvetica => "Helvetica",
             Family::Times => "Times",
+            Family::WenKai => "LXGW WenKai Lite",
             Family::Courier => "Courier",
         }
     }
@@ -26,10 +28,10 @@ impl Family {
     /// The standard-14 font name for this family and style.
     pub fn base_font(self, bold: bool, italic: bool) -> &'static str {
         match (self, bold, italic) {
-            (Family::Helvetica, false, false) => "Helvetica",
-            (Family::Helvetica, true, false) => "Helvetica-Bold",
-            (Family::Helvetica, false, true) => "Helvetica-Oblique",
-            (Family::Helvetica, true, true) => "Helvetica-BoldOblique",
+            (Family::Helvetica | Family::WenKai, false, false) => "Helvetica",
+            (Family::Helvetica | Family::WenKai, true, false) => "Helvetica-Bold",
+            (Family::Helvetica | Family::WenKai, false, true) => "Helvetica-Oblique",
+            (Family::Helvetica | Family::WenKai, true, true) => "Helvetica-BoldOblique",
             (Family::Times, false, false) => "Times-Roman",
             (Family::Times, true, false) => "Times-Bold",
             (Family::Times, false, true) => "Times-Italic",
@@ -72,10 +74,10 @@ impl Family {
             (Family::Times, true, false) => Std14::TimesBold,
             (Family::Times, false, true) => Std14::TimesItalic,
             (Family::Times, true, true) => Std14::TimesBoldItalic,
-            (Family::Helvetica, false, false) => Std14::Helvetica,
-            (Family::Helvetica, true, false) => Std14::HelveticaBold,
-            (Family::Helvetica, false, true) => Std14::HelveticaOblique,
-            (Family::Helvetica, true, true) => Std14::HelveticaBoldOblique,
+            (Family::Helvetica | Family::WenKai, false, false) => Std14::Helvetica,
+            (Family::Helvetica | Family::WenKai, true, false) => Std14::HelveticaBold,
+            (Family::Helvetica | Family::WenKai, false, true) => Std14::HelveticaOblique,
+            (Family::Helvetica | Family::WenKai, true, true) => Std14::HelveticaBoldOblique,
         }
     }
 }
@@ -171,6 +173,14 @@ pub struct AddedText {
 }
 
 impl AddedText {
+    pub fn set_family(&mut self, family: Family) {
+        self.family = family;
+        if family == Family::WenKai {
+            self.bold = false;
+            self.italic = false;
+        }
+    }
+
     /// Paragraph `i`'s alignment.
     pub fn paragraph_align(&self, i: usize) -> Align {
         crate::paragraph_align::align_of(&self.aligns, i, self.align)

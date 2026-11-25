@@ -101,7 +101,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
         // The page resource the face is added under: the usual name, unless the page already
         // draws another font by it, which must not change under the header.
         let preferred = match hf.font {
-            added::Family::Helvetica => "PCHelv",
+            added::Family::Helvetica | added::Family::WenKai => "PCHelv",
             added::Family::Times => "PCTimes",
             added::Family::Courier => "PCCour",
         };

@@ -458,6 +458,7 @@ fn type3_font(clusters: &[&ShapedCluster], outlines: &HashMap<(ShapedScript, u32
             match script {
                 ShapedScript::Arabic => "Arabic",
                 ShapedScript::Hebrew => "Hebrew",
+                ShapedScript::Chinese => "LXGWWenKaiLite",
                 ShapedScript::Thai => "Thai",
                 ShapedScript::Latin => "Inter",
             },

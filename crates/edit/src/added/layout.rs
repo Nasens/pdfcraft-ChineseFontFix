@@ -39,9 +39,10 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
         // Arabic or Hebrew: laid out with the bidirectional algorithm and shaped.
         let rtl_script = para.chars().any(|c| is_arabic(c) || is_hebrew(c));
         let thai = para.chars().any(is_thai);
-        if thai
+        let cluster_wrap = thai || para.chars().any(|c| uses_chinese(t, c));
+        if cluster_wrap
             && !rtl_script
-            && let Ok(lines) = thai_lines(t, para, width)
+            && let Ok(lines) = cluster_lines(t, para, width)
         {
             out.extend(lines.into_iter().map(|line| (line, false, index)));
             continue;
@@ -51,7 +52,7 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
         // sum of its words' and shaping stays linear in the paragraph's length. The space is the
         // paragraph's; a space between Latin words is drawn in the item's font, a few hundredths
         // of an em apart.
-        let measure = |s: &str| if rtl_script || thai { shaped_width(t, s, rtl) } else { latin_width(t, s) };
+        let measure = |s: &str| if rtl_script || cluster_wrap { shaped_width(t, s, rtl) } else { latin_width(t, s) };
         let space = measure(" ");
         let (mut line, mut line_w) = (String::new(), 0.0);
         // Widths add up (the standard-14 widths have no kerning), so each word is measured once
@@ -77,12 +78,12 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
     out
 }
 
-/// Thai wrapping: a row ends before a word that would overflow it, the words found by the
+/// Chinese and Thai wrapping: a row ends before a word that would overflow it, the words found by the
 /// dictionary ([`crate::linebreak`]) inside runs without spaces and at the spaces between them. The
 /// spaces where a row ends are dropped, as in the Latin wrapper. Only a word wider than the row is
 /// broken inside, at shaped cluster boundaries, which never detach a tone or vowel mark from its
 /// base.
-fn thai_lines(t: &AddedText, para: &str, width: f64) -> Result<Vec<String>, EditError> {
+fn cluster_lines(t: &AddedText, para: &str, width: f64) -> Result<Vec<String>, EditError> {
     let (pieces, _) = shaped_layout(t, para, false)?;
     let mut atoms = Vec::new();
     for piece in pieces {
@@ -189,11 +190,34 @@ pub(super) fn is_hebrew(c: char) -> bool {
     matches!(u32::from(c), 0x0591..=0x05F4 | 0xFB1D..=0xFB4F)
 }
 
+/// Use WenKai for Han text in any family and for other supported characters when explicitly selected.
+pub(super) fn uses_chinese(t: &AddedText, c: char) -> bool {
+    pdfcraft_fonts::chinese_character(c)
+        || (t.family == super::Family::WenKai
+            && !c.is_control()
+            && !is_bidi_control(c)
+            && !is_thai(c)
+            && !is_arabic(c)
+            && !is_hebrew(c)
+            && pdfcraft_fonts::chinese_has(c))
+}
+
+pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
+    EditError::Invalid(match e {
+        GlyphError::NoFont => "Chinese text needs the bundled LXGW WenKai Lite font".into(),
+        GlyphError::Missing => format!("LXGW WenKai Lite cannot display {text:?}"),
+        GlyphError::TooComplex => format!("the glyphs for {text:?} are too complex"),
+    })
+}
+
 /// The first character of `t` that would be drawn as `?`: outside WinAnsiEncoding and not drawn
 /// with the craft-fonts Arabic (#125) or Hebrew (#128) face, or Arabic or Hebrew that the face can't
 /// draw (or that has no face to draw it). Page-content tools refuse such text; the Add-text editor
 /// keeps it open.
 pub fn first_undrawable(t: &AddedText) -> Option<char> {
+    if let Some(c) = t.text.chars().find(|&c| pdfcraft_fonts::chinese_character(c) && !pdfcraft_fonts::chinese_has(c)) {
+        return Some(c);
+    }
     if t.text.chars().any(is_thai) {
         if let Some(c) = t.text.chars().find(|c| is_thai(*c) && !pdfcraft_fonts::thai_has(*c)) {
             return Some(c);
@@ -225,7 +249,8 @@ pub fn first_undrawable(t: &AddedText) -> Option<char> {
 /// Whether `t` has Arabic or Hebrew that its craft-fonts face draws (so `draw` lays it out with
 /// [`draw_shaped`]).
 fn shaped_by_a_face(t: &AddedText) -> bool {
-    (pdfcraft_fonts::document_arabic_font().is_some() && t.text.chars().any(is_arabic))
+    t.text.chars().any(|c| uses_chinese(t, c))
+        || (pdfcraft_fonts::document_arabic_font().is_some() && t.text.chars().any(is_arabic))
         || (pdfcraft_fonts::document_hebrew_font(false).is_some() && t.text.chars().any(is_hebrew))
 }
 
@@ -276,7 +301,9 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
         let mut segments: Vec<(Option<ShapedScript>, String)> = Vec::new();
         for c in text.chars().filter(|c| !is_bidi_control(*c)) {
             let after_hebrew = segments.last().is_some_and(|(kind, _)| *kind == Some(ShapedScript::Hebrew));
-            let script = if is_thai(c) {
+            let script = if uses_chinese(t, c) {
+                Some(ShapedScript::Chinese)
+            } else if is_thai(c) {
                 Some(ShapedScript::Thai)
             } else if is_hebrew(c) || (run_rtl && after_hebrew && !c.is_alphanumeric() && pdfcraft_fonts::hebrew_has(c)) {
                 Some(ShapedScript::Hebrew)
@@ -298,6 +325,7 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
                 let shaped = match script {
                     ShapedScript::Arabic => shape_arabic(&s, run_rtl).map_err(|e| arabic_error(e, &s))?,
                     ShapedScript::Hebrew => shape_hebrew(&s, run_rtl).map_err(|e| hebrew_error(e, &s))?,
+                    ShapedScript::Chinese => pdfcraft_fonts::shape_chinese(&s, run_rtl).map_err(|e| chinese_error(e, &s))?,
                     ShapedScript::Thai => shape_thai(&s).map_err(|e| thai_error(e, &s))?,
                     // Not a script this layout splits out; shaped as such all the same.
                     ShapedScript::Latin => {

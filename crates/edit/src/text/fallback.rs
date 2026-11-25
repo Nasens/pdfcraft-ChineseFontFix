@@ -333,12 +333,6 @@ pub(crate) fn no_fallback_font(text: &str) -> EditError {
     ))
 }
 
-/// Han ideographs and punctuation commonly used when editing Chinese text.
-pub(in crate::text) fn chinese_character(ch: char) -> bool {
-    matches!(u32::from(ch), 0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
-        | 0xFF01..=0xFF60 | 0x20000..=0x2FA1F | 0x30000..=0x3347F)
-}
-
 /// The character the craft-fonts Japanese faces are for: kana, CJK ideographs and their compatibility
 /// and full-width forms.
 fn needs_japanese(ch: char) -> bool {
@@ -397,10 +391,13 @@ pub(crate) fn type3_faces(text: &str, family: crate::added::Family, bold: bool) 
     let japanese = pdfcraft_fonts::document_japanese_fonts_for_style(family == crate::added::Family::Times, bold);
     let latin = pdfcraft_fonts::document_latin_fonts(bold);
     if !text.chars().any(crate::bidi::is_hebrew) {
-        let chinese = pdfcraft_fonts::CRAFT_FONTS.iter().find(|f| f.family == "LXGW WenKai Lite" && f.has_script("Hans"));
+        let chinese = pdfcraft_fonts::ShapedScript::Chinese.font();
         // Preserve Japanese typography where the existing faces cover the text. A native
         // build also has the static OFL Chinese face for characters those faces lack.
-        return Ok((japanese.into_iter().chain(latin).chain(chinese.filter(|_| text.chars().any(chinese_character))).collect(), false));
+        return Ok((
+            japanese.into_iter().chain(latin).chain(chinese.filter(|_| text.chars().any(pdfcraft_fonts::chinese_character))).collect(),
+            false,
+        ));
     }
     // Points are drawn on their letter with the font's positioning, which a one-glyph-per-
     // character Type 3 font can't do; refuse rather than print them beside the letter.

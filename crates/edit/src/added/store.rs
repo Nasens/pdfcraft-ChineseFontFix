@@ -34,6 +34,7 @@ fn parse(doc: &Document, d: &Dict) -> Option<Content> {
     match d.name(b"Kind")? {
         b"Text" => {
             let (family, bold, italic) = Family::from_base(d.name(b"Font").unwrap_or(b"Helvetica"));
+            let family = if d.name(b"Family") == Some(b"WenKai") { Family::WenKai } else { family };
             let c = nums(doc, d.get(b"Color"));
             let text = d.get(b"Text").and_then(|t| doc.resolve(t).as_string().map(|s| s.to_text())).unwrap_or_default();
             let align = align_from(d.int(b"Align"));
@@ -162,6 +163,14 @@ fn validate(c: &Content) -> Result<(), EditError> {
     }
     match c {
         Content::Text(t) => {
+            if t.family == Family::WenKai {
+                if pdfcraft_fonts::ShapedScript::Chinese.font().is_none() {
+                    return Err(super::layout::chinese_error(GlyphError::NoFont, &t.text));
+                }
+                if t.bold || t.italic {
+                    return Err(EditError::Invalid("LXGW WenKai Lite is available in Regular only".into()));
+                }
+            }
             if t.text.trim().is_empty() {
                 return Err(EditError::Invalid("type some text first".into()));
             }
@@ -187,8 +196,12 @@ fn validate(c: &Content) -> Result<(), EditError> {
             // Everything else in it is drawn in the standard font, so it still has to fit.
             let undrawable = if t.text.chars().any(shaped_arabic) && pdfcraft_fonts::document_arabic_font().is_none() {
                 t.text.split('\n').find_map(|line| {
-                    line.chars()
-                        .find(|c| !(shaped_arabic(*c) || is_thai(*c) && pdfcraft_fonts::thai_has(*c) || pdfcraft_fonts::win_ansi_encodable(*c)))
+                    line.chars().find(|c| {
+                        !(shaped_arabic(*c)
+                            || is_thai(*c) && pdfcraft_fonts::thai_has(*c)
+                            || super::layout::uses_chinese(t, *c) && pdfcraft_fonts::chinese_has(*c)
+                            || pdfcraft_fonts::win_ansi_encodable(*c))
+                    })
                 })
             } else {
                 first_undrawable(t)

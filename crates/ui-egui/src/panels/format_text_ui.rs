@@ -351,6 +351,10 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
     let planned = || Label::from(tl!("Planned").to_string());
     let mut out = vec![(FormatControl::BulletedList, planned()), (FormatControl::NumberedList, planned())];
     let paragraphs = target.paragraphs();
+    if !matches!(target, Target::Paragraph(_)) && target.look().family == FontFamily::WenKai {
+        let regular = || Label::from("LXGW WenKai Lite Regular");
+        out.extend([(FormatControl::Bold, regular()), (FormatControl::Italic, regular())]);
+    }
     if target.extras().is_none() {
         out.extend([
             (FormatControl::Underline, planned()),
@@ -454,7 +458,10 @@ fn show(
 ) -> FormatTextOutput {
     let v = values(target, fmt, sources);
     let unsupported = unsupported(target);
-    let families: Vec<String> = STANDARD.iter().map(|f| f.label().to_string()).collect();
+    let mut families: Vec<String> = STANDARD.iter().map(|f| f.label().to_string()).collect();
+    if !matches!(target, Target::Paragraph(_)) && pdfcraft_fonts::ShapedScript::Chinese.font().is_some() {
+        families.push(FontFamily::WenKai.label().to_string());
+    }
     let sizes: Vec<f32> = SIZES.iter().map(|v| *v as f32).collect();
     let scales: Vec<f32> = SCALES.iter().map(|v| *v as f32).collect();
     let char_spacings: Vec<f32> = CHAR_SPACINGS.iter().map(|v| *v as f32).collect();
@@ -557,7 +564,7 @@ fn step(look: &mut AddedText, extras: Option<&mut Extras>, paragraphs: Option<&P
                 }
                 None
             }
-            CharacterChange::Family(name) => match STANDARD.into_iter().find(|f| f.label() == name) {
+            CharacterChange::Family(name) => match STANDARD.into_iter().chain([FontFamily::WenKai]).find(|f| f.label() == name) {
                 Some(family) => Some(Special::Font(FontPick::Family(family))),
                 None => Some(Special::Family(name.clone())),
             },
@@ -633,7 +640,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
                 };
                 match step(&mut style, None, Some(&paragraphs), change) {
                     Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.family = family,
+                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
                     Some(Special::Script(script)) => {
                         let mut next = toggled.take().unwrap_or_else(|| (*draft).clone());
                         if crate::edit_text_ui::toggle_script(&mut next.text, &mut next.selection, script) {
@@ -657,7 +664,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
             for change in &changes {
                 match step(&mut style, None, None, change) {
                     Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.family = family,
+                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
                     _ => {}
                 }
             }
@@ -676,7 +683,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
             for change in &changes {
                 match step(&mut style, None, None, change) {
                     Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.family = family,
+                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
                     _ => {}
                 }
             }

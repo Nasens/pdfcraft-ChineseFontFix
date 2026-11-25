@@ -224,3 +224,7 @@ them, a page of an affected document is refused until it is listed again, instea
 numbers as positions. Without a listing, a number is a position in the page's current
 paragraphs, as before. The inline editor holds the paragraph a switching click asked for the
 same way. What is still missing is an identity that survives save and reopen (design: #2508).
+
+## Adding Chinese text
+
+Choose **Edit PDF → Add Text** and type directly. In desktop builds with LXGW WenKai Lite, the app uses it automatically for supported Han characters and Chinese punctuation. The standard family still controls the Latin text. Select **LXGW WenKai Lite** to use the regular face for both. Each PDF contains the glyphs it uses, so recipients can read the added text without installing the font.
