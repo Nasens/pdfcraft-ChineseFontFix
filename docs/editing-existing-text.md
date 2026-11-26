@@ -228,3 +228,5 @@ same way. What is still missing is an identity that survives save and reopen (de
 ## Adding Chinese text
 
 Choose **Edit PDF → Add Text** and type directly. In desktop builds with LXGW WenKai Lite, the app uses it automatically for supported Han characters and Chinese punctuation. The standard family still controls the Latin text. Select **LXGW WenKai Lite** to use the regular face for both. Each PDF contains the glyphs it uses, so recipients can read the added text without installing the font.
+
+The desktop font picker also lists installed document fonts and their styles. Select a face before typing, while editing a box, or after selecting an existing added text box. **Load font…** opens a local font file, and **Reload** refreshes the installed list. These choices use the same embedding-permission checks as editing existing text. The whole selected font program travels with the PDF so its text remains editable on another machine. Select a face that contains the characters you want to type.

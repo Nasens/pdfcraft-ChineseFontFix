@@ -555,19 +555,7 @@ impl Automation {
             }
             "text_font_import" => {
                 let page = self.page(&a)?;
-                let path = self.resolve(a.str("path")?, false)?;
-                let file = std::fs::File::open(&path).map_err(failed)?;
-                use std::io::Read;
-                let mut bytes = Vec::new();
-                file.take(pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
-                if bytes.len() > pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES {
-                    return Err(ToolError::InvalidArgs("font input exceeds 32 MiB".into()));
-                }
-                let index = u32::try_from(a.opt_int("face_index")?.unwrap_or(0)).map_err(|_| failed("invalid font face index"))?;
-                let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index).map_err(failed)? {
-                    std::borrow::Cow::Borrowed(_) => bytes,
-                    std::borrow::Cow::Owned(font) => font,
-                };
+                let (bytes, index) = self.read_font_face(&a, "path")?;
                 let (_, name) = pdfcraft_fonts::embedding::names(&bytes).map_err(failed)?;
                 let id = self.doc(&a)?.id;
                 let report = self.session.apply_reporting(id, Edit::RegisterTextFont { page, bytes: Arc::new(bytes) }).map_err(failed)?;

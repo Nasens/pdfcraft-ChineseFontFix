@@ -28,7 +28,28 @@ fn read_value<T>(doc: &Document, o: &Object, f: impl FnOnce(&Object) -> T) -> T 
     }
 }
 
-fn parse(doc: &Document, d: &Dict) -> Option<Content> {
+#[derive(Default)]
+struct Faces {
+    loaded: std::collections::HashMap<ObjRef, Option<super::AddedFont>>,
+    bytes: usize,
+}
+
+impl Faces {
+    fn read(&mut self, doc: &Document, program: ObjRef) -> Option<super::AddedFont> {
+        self.loaded
+            .entry(program)
+            .or_insert_with(|| {
+                let Object::Stream(s) = &*doc.get(program) else { return None };
+                let max = pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES.min((256usize << 20).saturating_sub(self.bytes));
+                let bytes = s.decoded_within(max).ok()?;
+                self.bytes += bytes.len();
+                super::AddedFont::from_bytes(bytes).ok()
+            })
+            .clone()
+    }
+}
+
+fn parse(doc: &Document, d: &Dict, faces: &mut Faces) -> Option<Content> {
     let r = nums(doc, d.get(b"Rect"));
     let rect: [f64; 4] = r.try_into().ok()?;
     match d.name(b"Kind")? {
@@ -51,6 +72,10 @@ fn parse(doc: &Document, d: &Dict) -> Option<Content> {
                 rect,
                 text,
                 family,
+                document_font: match d.get(b"FaceProgram") {
+                    Some(o) => Some(faces.read(doc, o.as_ref()?)?),
+                    None => None,
+                },
                 bold,
                 italic,
                 size: d.get(b"Size").and_then(Object::as_f64).unwrap_or(12.0),
@@ -109,6 +134,7 @@ fn for_each_content_entry(doc: &Document, page: &pdfcraft_model::Page, mut visit
 /// Finds page marks and editable added content in one pass over the page content entries.
 pub fn scan_markers(doc: &Document) -> MarkerScan {
     let mut scan = MarkerScan::default();
+    let mut faces = Faces::default();
     for (pi, page) in page_list(doc).iter().enumerate() {
         for_each_content_entry(doc, page, |entry| {
             with_resolved(doc, entry, |resolved| {
@@ -138,7 +164,7 @@ pub fn scan_markers(doc: &Document) -> MarkerScan {
                 let Some(params_object) = dict.get(b"PCAdded") else { return };
                 with_resolved(doc, params_object, |resolved_params| {
                     let Some(params) = resolved_params.as_dict() else { return };
-                    if let Some(content) = parse(doc, params) {
+                    if let Some(content) = parse(doc, params, &mut faces) {
                         // Display points depend on the page's /UserUnit. An item records the one it was
                         // written for; none means 1, as for items written before display space followed
                         // /UserUnit.
@@ -188,13 +214,13 @@ fn validate(c: &Content) -> Result<(), EditError> {
             if (r[2] - r[0]).abs() < 1.0 {
                 return Err(EditError::Invalid("the text box is too narrow".into()));
             }
-            if t.text.chars().any(is_thai) && pdfcraft_fonts::document_thai_font().is_none() {
+            if t.document_font.is_none() && t.text.chars().any(is_thai) && pdfcraft_fonts::document_thai_font().is_none() {
                 return Err(thai_error(GlyphError::NoFont, &t.text));
             }
             // Without the Arabic face, `draw` decides for the Arabic letters themselves (#403): a new
             // item is refused with what's missing, and one that already holds Arabic stays movable.
             // Everything else in it is drawn in the standard font, so it still has to fit.
-            let undrawable = if t.text.chars().any(shaped_arabic) && pdfcraft_fonts::document_arabic_font().is_none() {
+            let undrawable = if t.document_font.is_none() && t.text.chars().any(shaped_arabic) && pdfcraft_fonts::document_arabic_font().is_none() {
                 t.text.split('\n').find_map(|line| {
                     line.chars().find(|c| {
                         !(shaped_arabic(*c)
@@ -207,6 +233,9 @@ fn validate(c: &Content) -> Result<(), EditError> {
                 first_undrawable(t)
             };
             if let Some(c) = undrawable {
+                if let Some(face) = &t.document_font {
+                    return Err(EditError::Invalid(format!("{} cannot show {c} (U+{:04X})", face.name(), u32::from(c))));
+                }
                 return Err(crate::undrawable(c));
             }
         }
@@ -249,6 +278,19 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
     let mut sd = Dict::new();
     sd.set(b"PCMark".to_vec(), Object::name(TAG));
     let mut added = params(c);
+    if let Content::Text(t) = c
+        && t.document_font.is_some()
+    {
+        let program = (|| {
+            let fonts = res.get(b"Font")?.as_dict()?;
+            let font = doc.dict(fonts.iter().next()?.1)?;
+            let cid = doc.dict(doc.resolve(font.get(b"DescendantFonts")?).as_array()?.first()?)?;
+            let desc = doc.dict(cid.get(b"FontDescriptor")?)?;
+            desc.get(b"FontFile2").or_else(|| desc.get(b"FontFile3")).cloned()
+        })()
+        .ok_or_else(|| EditError::Invalid("missing embedded font program".into()))?;
+        added.set(b"FaceProgram".to_vec(), program);
+    }
     if user_unit != 1.0 {
         added.set(b"UserUnit".to_vec(), Object::Real(user_unit));
     }

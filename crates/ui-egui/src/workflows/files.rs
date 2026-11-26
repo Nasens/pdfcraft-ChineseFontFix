@@ -12,11 +12,23 @@ use pdfcraft_engine::{DocId, Edit, SplitBy};
 
 use crate::PdfCraftApp;
 
+/// The added text to which a delayed font pick belongs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddedFontTarget {
+    Armed,
+    Draft { page: usize, item: Option<usize> },
+    Item { page: usize, item: usize },
+}
+
 /// Why files were picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilePurpose {
     TextFont {
         page: usize,
+        index: u32,
+    },
+    AddedTextFont {
+        target: AddedFontTarget,
         index: u32,
     },
     Combine,
@@ -42,7 +54,7 @@ impl FilePurpose {
     /// The purpose string of a pick: picks of one purpose share a remembered folder.
     pub fn key(self) -> &'static str {
         match self {
-            Self::TextFont { .. } => "text.font",
+            Self::TextFont { .. } | Self::AddedTextFont { .. } => "text.font",
             Self::Combine => "combine",
             Self::InsertPages => "insert.pages",
             Self::ReplacePages => "replace.pages",
@@ -58,7 +70,7 @@ impl FilePurpose {
 
     /// Insert and Replace edit the active document, at its selection.
     pub(crate) fn edits_active_document(self) -> bool {
-        matches!(self, Self::InsertPages | Self::ReplacePages | Self::TextFont { .. })
+        matches!(self, Self::InsertPages | Self::ReplacePages | Self::TextFont { .. } | Self::AddedTextFont { .. })
     }
 }
 
@@ -75,7 +87,7 @@ pub(crate) struct InstalledFonts {
 fn picker_request(purpose: FilePurpose, multiple: bool) -> PickRequest {
     let request = if multiple { PickRequest::open_many(purpose.key()) } else { PickRequest::open(purpose.key()) };
     match purpose {
-        FilePurpose::TextFont { .. } => request.filter("TrueType / OpenType font", &["ttf", "otf", "ttc", "otc"]),
+        FilePurpose::TextFont { .. } | FilePurpose::AddedTextFont { .. } => request.filter("TrueType / OpenType font", &["ttf", "otf", "ttc", "otc"]),
         FilePurpose::RedactWords => request.filter(tl!("Text"), &["txt"]),
         FilePurpose::CreateMultiple | FilePurpose::CreateMultipleSeparate | FilePurpose::InsertPages | FilePurpose::Combine => {
             let all: Vec<&str> = std::iter::once("pdf").chain(pdfcraft_engine::CONVERTIBLE).collect();
@@ -246,7 +258,7 @@ impl PdfCraftApp {
                 self.notify_fmt("{name} is too large for a word list (at most 1 MB).", &[("name", &name)]);
                 return;
             }
-            let read = if matches!(purpose, FilePurpose::TextFont { .. }) {
+            let read = if matches!(purpose, FilePurpose::TextFont { .. } | FilePurpose::AddedTextFont { .. }) {
                 use std::io::Read;
                 std::fs::File::open(p).and_then(|f| {
                     let mut bytes = Vec::new();
@@ -349,7 +361,7 @@ impl PdfCraftApp {
     /// Use picked files (also the entry point for tests and automation).
     pub fn use_files(&mut self, ctx: &egui::Context, purpose: FilePurpose, files: Vec<(String, Vec<u8>)>) {
         match purpose {
-            FilePurpose::TextFont { page, index } => {
+            FilePurpose::TextFont { index, .. } | FilePurpose::AddedTextFont { index, .. } => {
                 let Some((_, bytes)) = files.into_iter().next() else { return };
                 let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index) {
                     Ok(std::borrow::Cow::Borrowed(_)) => bytes,
@@ -358,6 +370,17 @@ impl PdfCraftApp {
                         self.notify_fmt("Couldn't load document font: {e}", &[("e", &e)]);
                         return;
                     }
+                };
+                let page = match purpose {
+                    FilePurpose::AddedTextFont { target, .. } => {
+                        match pdfcraft_engine::AddedFont::from_bytes(bytes) {
+                            Ok(face) => crate::format_text_ui::apply_added_face(ctx, self, target, face),
+                            Err(e) => self.notify_fmt("Couldn't load document font: {e}", &[("e", &e)]),
+                        }
+                        return;
+                    }
+                    FilePurpose::TextFont { page, .. } => page,
+                    _ => return,
                 };
                 let Some(resource) =
                     self.apply_edit_reporting(ctx, Edit::RegisterTextFont { page, bytes: Arc::new(bytes) }).and_then(|r| r.font_resource)

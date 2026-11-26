@@ -15703,3 +15703,32 @@ fn added_chinese_uses_wenkai_and_remains_editable_after_reopening() {
         assert_eq!(first_undrawable(&text), Some('\u{10ffff}'));
     }
 }
+
+#[test]
+fn chosen_added_face_survives_retyping_copying_and_switching_back() {
+    use crate::added::{AddedFont, Family};
+    let bytes = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+    let face = AddedFont::from_bytes(bytes.to_vec()).unwrap();
+    let mut doc = fixture();
+    let mut t = AddedText { rect: [35.0, 420.0, 260.0, 450.0], text: "Café ffi".into(), ..Default::default() };
+    t.set_document_font(face.clone());
+    add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
+    let mut doc = reopen(&doc);
+    let Content::Text(mut saved) = list_added(&doc)[0].content.clone() else { panic!() };
+    assert_eq!(saved.document_font, Some(face.clone()));
+    assert_eq!(saved.document_font.as_ref().unwrap().bytes().as_ref(), bytes);
+    saved.text = "A different line".into();
+    update_content(&mut doc, 0, 0, &Content::Text(saved.clone())).unwrap();
+    let mut other = fixture();
+    add_content(&mut other, 1, &Content::Text(saved.clone())).unwrap();
+    let Content::Text(copy) = list_added(&reopen(&other))[0].content.clone() else { panic!() };
+    assert_eq!(copy.document_font, Some(face));
+    assert_eq!(copy.text, saved.text);
+    saved.text = "阿".into();
+    assert!(update_content(&mut doc, 0, 0, &Content::Text(saved.clone())).is_err());
+    saved.text = "Standard again".into();
+    saved.set_family(Family::Times);
+    update_content(&mut doc, 0, 0, &Content::Text(saved)).unwrap();
+    let Content::Text(replaced) = list_added(&reopen(&doc))[0].content.clone() else { panic!() };
+    assert_eq!((replaced.family, replaced.document_font), (Family::Times, None));
+}

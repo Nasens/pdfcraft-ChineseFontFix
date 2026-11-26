@@ -34,6 +34,35 @@ pub fn covers(bytes: &[u8], text: &str) -> bool {
     FontRef::new(bytes).is_ok_and(|f| text.chars().all(|c| matches!(c, '\n' | '\r') || f.charmap().map(c).is_some_and(|g| g.to_u32() != 0)))
 }
 
+/// Character advances in em for line breaking in an explicitly selected face.
+pub fn character_advances(bytes: &[u8], text: &str) -> Option<Vec<(char, Option<f64>)>> {
+    let f = FontRef::new(bytes).ok()?;
+    let cmap = f.charmap();
+    let metrics = f.glyph_metrics(Size::unscaled(), LocationRef::default());
+    let em = f64::from(f.metrics(Size::unscaled(), LocationRef::default()).units_per_em.max(1));
+    Some(
+        text.chars()
+            .map(|c| {
+                let width = cmap.map(c).filter(|id| id.to_u32() != 0).and_then(|id| metrics.advance_width(id)).map(|v| f64::from(v) / em);
+                (c, width)
+            })
+            .collect(),
+    )
+}
+
+/// The subfamily label of a standalone program (e.g. Regular, Bold, Light).
+pub fn style_name(bytes: &[u8]) -> Option<String> {
+    use skrifa::string::StringId;
+    let face = FontRef::new(bytes).ok()?;
+    [StringId::TYPOGRAPHIC_SUBFAMILY_NAME, StringId::SUBFAMILY_NAME].into_iter().find_map(|id| {
+        face.localized_strings(id)
+            .find(|s| s.language() == Some("en"))
+            .or_else(|| face.localized_strings(id).next())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+    })
+}
+
 /// Names come from the program, never a caller's guessed family.
 pub fn names(bytes: &[u8]) -> Result<(String, String), String> {
     validate(bytes)?;

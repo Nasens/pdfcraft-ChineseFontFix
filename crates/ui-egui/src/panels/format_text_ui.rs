@@ -72,7 +72,7 @@ impl FontPick {
                     return Some(FontPick::Resource(resource.to_string()));
                 }
                 let label = key.strip_prefix("std:")?;
-                STANDARD.into_iter().find(|f| f.label() == label).map(FontPick::Family)
+                STANDARD.into_iter().chain([FontFamily::WenKai]).find(|f| f.label() == label).map(FontPick::Family)
             }
         }
     }
@@ -299,9 +299,12 @@ pub(crate) fn values(target: &Target, fmt: Option<&SelectionFormatting>, sources
     let shown_font = match fmt {
         Some(fmt) if fmt.font_shown != tl!("Mixed") => Some(fmt.font_shown.clone()),
         Some(_) => None,
-        None => Some(look.family.label().to_string()),
+        None => Some(look.document_font.as_ref().map_or(look.family.label(), |f| f.family()).to_string()),
     };
     character.family = shown_font.clone();
+    if let Some(face) = &look.document_font {
+        character.style = Some(face.style().to_owned());
+    }
     character.size = match fmt {
         Some(fmt) => fmt.size.map(|s| s as f32),
         None => Some(look.size as f32),
@@ -339,6 +342,7 @@ pub(crate) fn values(target: &Target, fmt: Option<&SelectionFormatting>, sources
             }
         }
         (Target::Paragraph(_), None) => None,
+        _ if look.document_font.is_some() => None,
         _ => Some(FontPick::Family(look.family)),
     };
     Values { character, paragraph, line_spacing, font }
@@ -351,8 +355,8 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
     let planned = || Label::from(tl!("Planned").to_string());
     let mut out = vec![(FormatControl::BulletedList, planned()), (FormatControl::NumberedList, planned())];
     let paragraphs = target.paragraphs();
-    if !matches!(target, Target::Paragraph(_)) && target.look().family == FontFamily::WenKai {
-        let regular = || Label::from("LXGW WenKai Lite Regular");
+    if !matches!(target, Target::Paragraph(_)) && (target.look().family == FontFamily::WenKai || target.look().document_font.is_some()) {
+        let regular = || Label::from(target.look().document_font.as_ref().map_or("LXGW WenKai Lite Regular", |f| f.name()).to_owned());
         out.extend([(FormatControl::Bold, regular()), (FormatControl::Italic, regular())]);
     }
     if target.extras().is_none() {
@@ -374,8 +378,7 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
 
 /// The rows the font picker lists above the installed families, as groups of rows: for a paragraph
 /// (`sources` given) `Keep source fonts` and the page's fonts, then the standard three, then
-/// `Load font…`, `Reload` and what the installed-font scan found. Added text lists the standard
-/// three only. The caller borrows each group's rows into a `HostFontGroup`.
+/// `Load font…`, `Reload` and what the installed-font scan found. Added text also offers WenKai when the bundled face is available. The caller borrows each group's rows into a `HostFontGroup`.
 #[cfg(not(target_arch = "wasm32"))]
 fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraft_engine::text_fonts::FontFile]>) -> Vec<Vec<HostFontRow>> {
     let mut groups = Vec::new();
@@ -386,8 +389,9 @@ fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraf
         }
         groups.push(page);
     }
-    groups.push(STANDARD.into_iter().map(|f| HostFontRow::face(FontPick::Family(f).key(), f.label(), None)).collect());
-    if sources.is_some() {
+    let wenkai = (sources.is_none() && pdfcraft_fonts::ShapedScript::Chinese.font().is_some()).then_some(FontFamily::WenKai);
+    groups.push(STANDARD.into_iter().chain(wenkai).map(|f| HostFontRow::face(FontPick::Family(f).key(), f.label(), None)).collect());
+    {
         let mut more = vec![
             HostFontRow::action(FontPick::Load.key(), tl!("Load font…").to_string()),
             HostFontRow::action(FontPick::Reload.key(), tl!("Reload").to_string()),
@@ -428,7 +432,7 @@ pub(crate) fn panel(
 ) {
     let shown = Section::fixed(tl!("Format text").to_string()).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
-        let installed = if matches!(target, Target::Paragraph(_)) { app.installed_document_fonts(false) } else { None };
+        let installed = app.installed_document_fonts(false);
         show(
             ui,
             &target,
@@ -448,7 +452,7 @@ pub(crate) fn panel(
 
 /// The Format text controls for `target`, shown. The font row is the font picker over the installed
 /// families with the page's fonts, the standard three and `Load font…` above them, for a paragraph;
-/// otherwise it lists the standard families.
+/// added text shares the installed catalogue and file picker.
 fn show(
     ui: &mut egui::Ui,
     target: &Target,
@@ -483,16 +487,16 @@ fn show(
     // With nothing to set it on the row still reads Auto, as production's does, not Mixed.
     text = text.line_spacing(v.line_spacing.unwrap_or(LineSpacing::Auto));
     #[cfg(not(target_arch = "wasm32"))]
-    if matches!(target, Target::Paragraph(_))
-        && let Some(installed) = installed
     {
-        let rows = font_groups(Some(sources), Some(&installed.files));
-        let groups: Vec<HostFontGroup<'_>> = rows.iter().map(|rows| HostFontGroup::new(None, rows)).collect();
-        let source = FontPickerSource::new(&installed.catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key));
-        return text.font_picker(source).show(ui);
+        static EMPTY: std::sync::LazyLock<std::sync::Arc<craft::font_catalog::Catalog>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(craft::font_catalog::Catalog::of_files(Vec::new())));
+        let rows = font_groups(matches!(target, Target::Paragraph(_)).then_some(sources), installed.map(|i| i.files.as_slice()));
+        let groups: Vec<_> = rows.iter().map(|rows| HostFontGroup::new(None, rows)).collect();
+        let catalog = installed.map_or(&*EMPTY, |i| &i.catalog);
+        let source = FontPickerSource::new(catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key));
+        text.font_picker(source).show(ui)
     }
-    // PLAN: pdf-workflows-w13 answers `installed_document_fonts` with an empty catalogue while it scans (lead ruling), so this
-    // paragraph branch is always taken and `Finding document fonts…` shows; its `Option` return still has a `None` until then.
+    #[cfg(target_arch = "wasm32")]
     text.show(ui)
 }
 
@@ -623,6 +627,14 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
     if changes.is_empty() {
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let added = match &target {
+        Target::Paragraph(_) => None,
+        Target::Armed(_) => Some(crate::files::AddedFontTarget::Armed),
+        Target::Draft(d) => Some(crate::files::AddedFontTarget::Draft { page: d.page, item: d.index }),
+        Target::Added { page, index, .. } => Some(crate::files::AddedFontTarget::Item { page: *page, item: *index }),
+    }
+    .map(|t| (t, target.look().document_font.clone()));
     match target {
         Target::Paragraph(mut ed) => {
             if apply_paragraph(ctx, app, &mut ed, &changes) {
@@ -689,6 +701,62 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
             }
             if style != text {
                 app.text_style = style;
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((target, current)) = added {
+        let mut family = None;
+        let mut style = None;
+        for event in &changes {
+            match event {
+                FormatTextChange::HostFont(key) if key == "load" => {
+                    app.pick_files(crate::files::FilePurpose::AddedTextFont { target, index: 0 }, false);
+                }
+                FormatTextChange::HostFont(key) if key == "reload" => {
+                    app.installed_document_fonts(true);
+                }
+                FormatTextChange::Character(CharacterChange::Family(f)) => family = Some(f.as_str()),
+                FormatTextChange::Character(CharacterChange::Style(s)) => style = Some(s.as_str()),
+                _ => {}
+            }
+        }
+        if let Some(name) = family.or_else(|| style.and(current.as_ref().map(|f| f.family())))
+            && let Some(installed) = app.installed_document_fonts(false)
+        {
+            if let Some(file) = pick_installed(installed, name, style).cloned() {
+                app.use_paths(ctx, crate::files::FilePurpose::AddedTextFont { target, index: file.index }, &[file.path]);
+            } else if !STANDARD.into_iter().chain([FontFamily::WenKai]).any(|f| f.label() == name) {
+                app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", name)]);
+            }
+        }
+    }
+}
+
+pub(crate) fn apply_added_face(ctx: &egui::Context, app: &mut PdfCraftApp, target: crate::files::AddedFontTarget, face: pdfcraft_engine::AddedFont) {
+    use crate::files::AddedFontTarget;
+    let Some((view, id)) = app.active_ids() else { return };
+    match target {
+        AddedFontTarget::Armed => app.text_style.set_document_font(face),
+        AddedFontTarget::Draft { page, item } => {
+            let Some(draft) = app.views[view].session.content.draft.as_ref().filter(|d| d.page == page && d.index == item) else { return };
+            let mut style = draft.style.clone();
+            style.set_document_font(face);
+            app.restyle_draft(ctx, view, style);
+        }
+        AddedFontTarget::Item { page, item } => {
+            let Some(pdfcraft_engine::AddedContent::Text(text)) =
+                app.session.get(id).and_then(|d| d.added().iter().filter(|a| a.page == page).nth(item).map(|a| &a.content))
+            else {
+                return;
+            };
+            let mut style = text.clone();
+            style.set_document_font(face);
+            if app.apply_edit(
+                ctx,
+                pdfcraft_engine::Edit::UpdateContent { page, index: item, content: pdfcraft_engine::AddedContent::Text(style.clone()) },
+            ) {
+                app.text_style = AddedText { text: String::new(), rect: [0.0; 4], aligns: Vec::new(), ..style };
             }
         }
     }
@@ -813,6 +881,40 @@ mod tests {
         let draft = TextDraft::new(0, Some(0), stored.rect, stored.text.clone(), stored);
         app.views[0].session.content.draft = Some(draft.clone());
         draft
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installed_family_pick_applies_to_new_selected_and_open_added_text() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Inter-Regular.ttf");
+        let face = pdfcraft_engine::AddedFont::from_bytes(std::fs::read(&path).unwrap()).unwrap();
+        let mut app = app_with_text();
+        app.document_fonts = Some(crate::files::InstalledFonts {
+            files: vec![pdfcraft_engine::text_fonts::FontFile {
+                family: face.family().into(),
+                face: face.name().into(),
+                path: path.clone(),
+                index: 0,
+            }],
+            catalog: std::sync::Arc::new(craft::font_catalog::Catalog::of_files(vec![path])),
+        });
+        let pick = [
+            set(FormatTextChange::Character(CharacterChange::Family(face.family().into()))),
+            set(FormatTextChange::Character(CharacterChange::Style(face.style().into()))),
+        ];
+        let ctx = egui::Context::default();
+        let armed = Target::Armed(app.text_style.clone());
+        apply(&ctx, &mut app, 0, armed, &pick);
+        assert_eq!(app.text_style.document_font.as_ref(), Some(&face));
+        let selected = Target::Added { page: 0, index: 0, text: item(&app) };
+        apply(&ctx, &mut app, 0, selected, &pick);
+        assert_eq!(item(&app).document_font.as_ref(), Some(&face));
+        let draft = open_draft(&mut app);
+        apply(&ctx, &mut app, 0, Target::Draft(Box::new(draft.clone())), &[set(FormatTextChange::HostFont(FontPick::Family(FontFamily::Times).key()))]);
+        assert!(item(&app).document_font.is_none());
+        let draft = app.views[0].session.content.draft.clone().unwrap();
+        apply(&ctx, &mut app, 0, Target::Draft(Box::new(draft)), &pick);
+        assert_eq!(item(&app).document_font.as_ref(), Some(&face));
     }
 
     #[test]

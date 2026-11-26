@@ -106,6 +106,63 @@ pub(super) fn draw_laid_shaped(
     Ok(())
 }
 
+/// Draw using the chosen font's actual glyphs. The full program stays embedded for future edits.
+fn draw_document_font(
+    doc: &mut Document,
+    t: &AddedText,
+    face: &super::AddedFont,
+    taken: &Dict,
+    res: &mut Dict,
+    out: &mut Vec<u8>,
+) -> Result<(), EditError> {
+    use std::collections::HashMap;
+    use std::io::Write;
+    let mut mappings = Vec::new();
+    let mut codes = HashMap::new();
+    let mut rows = Vec::new();
+    for (line, rtl, para) in wrapped(t) {
+        let shaped = pdfcraft_fonts::source_shaping::shape(face.bytes(), &line).map_err(EditError::Invalid)?;
+        let mut row = Vec::new();
+        for glyph in shaped.glyphs {
+            let key = (glyph.text.clone(), glyph.id);
+            let cid = *codes.entry(key.clone()).or_insert_with(|| {
+                mappings.push(key);
+                mappings.len()
+            });
+            row.push((glyph, cid));
+        }
+        rows.push((line, rtl, para, shaped.advance, row));
+    }
+    let mut available = taken.clone();
+    let source = pdfcraft_fonts::embedding::embed_mapping(doc, &mut available, face.bytes(), face.name(), &mappings).map_err(EditError::Invalid)?;
+    let font = available.get(source.as_bytes()).cloned().ok_or_else(|| EditError::Invalid("missing embedded face".into()))?;
+    // Each item owns its local name. Redrawing/deleting it uses the existing PCAr resource cleanup.
+    let alias = (0usize..).map(|i| format!("PCArFace{i}")).find(|s| !taken.contains(s.as_bytes())).unwrap_or_default();
+    let mut fonts = Dict::new();
+    fonts.set(alias.as_bytes().to_vec(), font);
+    res.set(b"Font".to_vec(), Object::Dict(fonts));
+    let paragraphs: Vec<_> = rows.iter().map(|r| r.2).collect();
+    let rect = norm(t.rect);
+    let _ = writeln!(out, "BT {} /{alias} {} Tf", t.fill_op(), n(t.size));
+    for (i, (line, rtl, _, advance, glyphs)) in rows.into_iter().enumerate() {
+        let width = advance * t.size + t.char_spacing * line.chars().count() as f64;
+        let (x, word_spacing) = placed(t, rect, &paragraphs, i, width, line.matches(' ').count(), rtl);
+        let y = rect[3] - (i as f64 * 1.2 + 0.95) * t.size;
+        let logical: String = line.encode_utf16().map(|u| format!("{u:04X}")).collect();
+        let _ = writeln!(out, "/Span <</ActualText <FEFF{logical}>>> BDC");
+        let mut spacing = 0.0;
+        for (glyph, cid) in glyphs {
+            let gx = x + glyph.position[0] * t.size + spacing;
+            let gy = y + glyph.position[1] * t.size;
+            let _ = writeln!(out, "1 0 0 1 {} {} Tm <{cid:04X}> Tj", n(gx), n(gy));
+            spacing += glyph.text.chars().count() as f64 * t.char_spacing + glyph.text.matches(' ').count() as f64 * word_spacing;
+        }
+        out.extend_from_slice(b"EMC\n");
+    }
+    out.extend_from_slice(b"ET\nQ\n");
+    Ok(())
+}
+
 /// Content and resources for an item; `view` maps display space to user space. `taken` holds the
 /// page's font names. `existing`: the item is being replaced, so a build without the Arabic or
 /// Hebrew face keeps drawing that text as `?`, as before it was supported, rather than refusing to
@@ -124,6 +181,10 @@ pub(super) fn draw(doc: &mut Document, c: &Content, view: [f64; 6], taken: &Dict
     .into_bytes();
     match c {
         Content::Text(t) => {
+            if let Some(face) = &t.document_font {
+                draw_document_font(doc, t, face, taken, &mut res, &mut out)?;
+                return Ok((out, res));
+            }
             let base = t.family.base_font(t.bold, t.italic);
             let name = font_name(base);
             let mut font = Dict::new();

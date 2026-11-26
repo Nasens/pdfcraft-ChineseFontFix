@@ -146,6 +146,57 @@ impl Ink {
     }
 }
 
+/// An explicitly selected, portable font. Copies of a text style share its complete program.
+#[derive(Clone)]
+pub struct AddedFont {
+    bytes: std::sync::Arc<[u8]>,
+    family: String,
+    name: String,
+    key: String,
+    style: String,
+}
+
+impl AddedFont {
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
+        use sha2::{Digest, Sha256};
+        let (family, name) = pdfcraft_fonts::embedding::document_input_names(&bytes)?;
+        use std::fmt::Write;
+        let mut key = String::from("added-face-");
+        for byte in Sha256::digest(&bytes) {
+            let _ = write!(key, "{byte:02x}");
+        }
+        let style = pdfcraft_fonts::embedding::style_name(&bytes).unwrap_or_else(|| "Regular".into());
+        Ok(Self { bytes: bytes.into(), family, name, key, style })
+    }
+    pub fn bytes(&self) -> &std::sync::Arc<[u8]> {
+        &self.bytes
+    }
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+    pub fn style(&self) -> &str {
+        &self.style
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+impl std::fmt::Debug for AddedFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AddedFont").field(&self.name).finish()
+    }
+}
+
+impl PartialEq for AddedFont {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AddedText {
     /// The text box in display space; its width wraps the text and its top is the first line's
@@ -153,6 +204,7 @@ pub struct AddedText {
     pub rect: [f64; 4],
     pub text: String,
     pub family: Family,
+    pub document_font: Option<AddedFont>,
     pub bold: bool,
     pub italic: bool,
     pub size: f64,
@@ -174,11 +226,19 @@ pub struct AddedText {
 
 impl AddedText {
     pub fn set_family(&mut self, family: Family) {
+        self.document_font = None;
         self.family = family;
         if family == Family::WenKai {
             self.bold = false;
             self.italic = false;
         }
+    }
+
+    pub fn set_document_font(&mut self, face: AddedFont) {
+        self.set_family(Family::Helvetica);
+        self.bold = false;
+        self.italic = false;
+        self.document_font = Some(face);
     }
 
     /// Paragraph `i`'s alignment.
@@ -231,6 +291,7 @@ impl Default for AddedText {
             rect: [0.0; 4],
             text: String::new(),
             family: Family::Helvetica,
+            document_font: None,
             bold: false,
             italic: false,
             size: 12.0,

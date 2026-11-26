@@ -36,6 +36,24 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
     let width = (t.rect[2] - t.rect[0]).max(t.size);
     let mut out = Vec::new();
     for (index, para) in t.text.split('\n').enumerate() {
+        if let Some(face) = &t.document_font {
+            let widths = pdfcraft_fonts::embedding::character_advances(face.bytes(), para).unwrap_or_default();
+            let mut atoms: Vec<(String, f64)> = Vec::new();
+            for (c, advance) in widths {
+                let w = advance.unwrap_or(0.0) * t.size + t.char_spacing;
+                if pdfcraft_fonts::shaped_text::joins_previous(c)
+                    && let Some((s, a)) = atoms.last_mut()
+                {
+                    s.push(c);
+                    *a += w;
+                } else {
+                    atoms.push((c.to_string(), w));
+                }
+            }
+            let rtl = unicode_bidi::get_base_direction(para) == unicode_bidi::Direction::Rtl;
+            out.extend(wrap_words(thai_words(atoms), width).into_iter().map(|s| (s, rtl, index)));
+            continue;
+        }
         // Arabic or Hebrew: laid out with the bidirectional algorithm and shaped.
         let rtl_script = para.chars().any(|c| is_arabic(c) || is_hebrew(c));
         let thai = para.chars().any(is_thai);
@@ -215,6 +233,12 @@ pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
 /// draw (or that has no face to draw it). Page-content tools refuse such text; the Add-text editor
 /// keeps it open.
 pub fn first_undrawable(t: &AddedText) -> Option<char> {
+    if let Some(face) = &t.document_font {
+        return pdfcraft_fonts::embedding::character_advances(face.bytes(), &t.text)?
+            .into_iter()
+            .find(|(c, w)| *c != '\n' && !is_bidi_control(*c) && w.is_none())
+            .map(|(c, _)| c);
+    }
     if let Some(c) = t.text.chars().find(|&c| pdfcraft_fonts::chinese_character(c) && !pdfcraft_fonts::chinese_has(c)) {
         return Some(c);
     }
@@ -438,6 +462,17 @@ fn copy_key(c: &Content) -> Content {
 
 /// The widest explicit line before wrapping, measured with the PDF writing fonts.
 pub fn text_width(t: &AddedText) -> f64 {
+    if let Some(face) = &t.document_font {
+        return t
+            .text
+            .split('\n')
+            .filter_map(|line| {
+                pdfcraft_fonts::source_shaping::shape(face.bytes(), line)
+                    .ok()
+                    .map(|r| r.advance * t.size + line.chars().count() as f64 * t.char_spacing)
+            })
+            .fold(0.0, f64::max);
+    }
     t.text.split('\n').map(|line| shaped_width(t, line, unicode_bidi::get_base_direction(line) == unicode_bidi::Direction::Rtl)).fold(0.0, f64::max)
 }
 

@@ -129,6 +129,40 @@ pub(crate) fn opt_aligns(a: &Args) -> Result<Option<Vec<Option<TextAlign>>>> {
 }
 
 impl Automation {
+    pub(crate) fn read_font_face(&self, a: &Args, key: &str) -> Result<(Vec<u8>, u32)> {
+        let path = self.resolve(a.str(key)?, false)?;
+        let file = std::fs::File::open(&path).map_err(failed)?;
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        file.take(pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+        if bytes.len() > pdfcraft_fonts::embedding::MAX_DOCUMENT_FONT_BYTES {
+            return Err(ToolError::InvalidArgs("font input exceeds 32 MiB".into()));
+        }
+        let index = u32::try_from(a.opt_int("face_index")?.unwrap_or(0)).map_err(|_| failed("invalid font face index"))?;
+        let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index).map_err(failed)? {
+            std::borrow::Cow::Borrowed(_) => bytes,
+            std::borrow::Cow::Owned(font) => font,
+        };
+        Ok((bytes, index))
+    }
+
+    fn added_style(&self, a: &Args, t: &mut AddedText) -> Result<()> {
+        if a.get("font_path").is_some() {
+            if a.get("font").is_some() {
+                return Err(bad("choose either font or font_path"));
+            }
+            let (bytes, _) = self.read_font_face(a, "font_path")?;
+            t.set_document_font(pdfcraft_engine::AddedFont::from_bytes(bytes).map_err(failed)?);
+        } else if a.get("face_index").is_some() {
+            return Err(bad("face_index needs font_path"));
+        }
+        style(a, t)?;
+        if t.document_font.is_some() && (t.bold || t.italic) {
+            return Err(bad("select the desired font face to change its weight or slant"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn content_list(&self, a: &Args) -> Result<Value> {
         let doc = self.doc(a)?;
         let mut per_page: std::collections::HashMap<usize, usize> = Default::default();
@@ -145,7 +179,7 @@ impl Automation {
                     AddedContent::Text(t) => {
                         v["type"] = json!("text");
                         v["text"] = json!(t.text);
-                        v["font"] = json!(t.family.label());
+                        v["font"] = json!(t.document_font.as_ref().map_or(t.family.label(), |f| f.name()));
                         v["size"] = json!(t.size);
                         v["bold"] = json!(t.bold);
                         v["italic"] = json!(t.italic);
@@ -179,7 +213,7 @@ impl Automation {
             (None, None) => return Err(bad("pass at [x, y] (the text's top-left) or rect")),
         };
         let mut t = AddedText { rect, text: a.str("text")?.to_string(), ..AddedText::default() };
-        style(a, &mut t)?;
+        self.added_style(a, &mut t)?;
         let mut out = self.apply(a, Edit::AddText { page, text: t })?;
         out["index"] = json!(self.doc(a)?.added().iter().filter(|x| x.page == page).count());
         Ok(out)
@@ -228,7 +262,7 @@ impl Automation {
                     t.aligns = pdfcraft_engine::paragraph_align::remap(&t.text, s, &t.aligns);
                     t.text = s.to_string();
                 }
-                style(a, t)?;
+                self.added_style(a, t)?;
                 if ["rotate", "flip_h", "flip_v", "crop", "image"].iter().any(|k| a.get(k).is_some()) {
                     return Err(bad("rotate, flip, crop and image apply to images"));
                 }

@@ -219,6 +219,7 @@ pub struct ContentView {
     preview: Option<Preview>,
     drawn: Option<DraftPaint>,
     undrawable: UndrawableMemo,
+    preview_face: std::cell::RefCell<Option<(String, egui::FontFamily)>>,
     layout: Option<(AddedText, f32, f64, [f64; 4])>,
 }
 
@@ -231,6 +232,17 @@ impl ContentView {
     /// Paints the open box's paper and text, under the editor's caret: called by the page control's
     /// content painter after the page, the document's own pixels being content.
     pub(crate) fn paint_draft(&self, content: &ContentPainterCx<'_>) {
+        use craft::ui::fonts::{FaceBytes, FaceState};
+        use craft::ui::primitives::FacesCx;
+        *self.preview_face.borrow_mut() = self.draft.as_ref().and_then(|d| d.style.document_font.as_ref()).and_then(|font| {
+            match content.document_face(font.key(), || {
+                let bytes = Arc::clone(font.bytes());
+                move || Some(FaceBytes::new(bytes, 0))
+            }) {
+                FaceState::Ready(face) => Some((font.key().to_owned(), face.family())),
+                _ => None,
+            }
+        });
         let Some(drawn) = &self.drawn else { return };
         if let Some(cover) = drawn.cover {
             content.painter.rect_filled(cover, CornerRadius::ZERO, Color32::WHITE);
@@ -995,7 +1007,14 @@ fn draft_session(
     let background_ready = session.content.draft.as_ref().and_then(|d| d.index).is_some_and(|index| session.text_background.ready_added(page, index));
     let cv = &mut session.content;
     let draft = cv.draft.as_mut().filter(|d| d.page == page)?;
-    let font = crate::edit_text_ui::editor_font(&draft.style, (draft.style.size as f32 * zoom).clamp(1.0, 300.0));
+    let mut font = crate::edit_text_ui::editor_font(&draft.style, (draft.style.size as f32 * zoom).clamp(1.0, 300.0));
+    if let Some(face) = &draft.style.document_font
+        && let Some((key, family)) = cv.preview_face.borrow().as_ref()
+        && key == face.key()
+        && ctx.fonts(|fonts| fonts.definitions().families.contains_key(family))
+    {
+        font.family = family.clone();
+    }
     grow(&ctx, draft, &mut cv.layout, &font, zoom, page_width);
     let r = frame.screen_rect(draft.rect);
     let source_rect = draft.index.map(|_| frame.screen_rect(draft.style.rect));
