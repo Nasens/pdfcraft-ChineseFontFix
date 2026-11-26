@@ -519,6 +519,7 @@ fn show(
         let source =
             FontPickerSource::new(catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key)).settings(Bind::bound(&mut settings));
         let mut output = text.font_picker(source).show(ui);
+        font_menu::apply_search(ui, scope, index, &rows, &mut settings.favorites, &mut output.edits);
         let favorites_changed = settings.favorites != app.favorite_font_families;
         // The row star toggles on press. Releasing it can separately commit an exact
         // font search when the field loses focus. Both events belong to the same click.
@@ -533,7 +534,6 @@ fn show(
         if favorites_changed || released_toggle {
             output.edits.retain(|event| !matches!(event.value(), Some(FormatTextChange::Character(CharacterChange::Family(_)))));
         }
-        font_menu::apply_search(ui, scope, index, &rows, &settings.favorites, &mut output.edits);
         if favorites_changed {
             app.favorite_font_families = settings.favorites;
             app.save_settings();

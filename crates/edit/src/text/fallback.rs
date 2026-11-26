@@ -328,6 +328,11 @@ pub(crate) fn type3_glyph(face: &EmbeddedFace, ch: char) -> Result<Option<(Vec<u
 /// No face this build has can draw `text`. Only Japanese text is about the Japanese face: other
 /// characters are missing from the paragraph's font, and choosing a font that has them works too.
 pub(crate) fn no_fallback_font(text: &str) -> EditError {
+    if cfg!(windows)
+        && let Some(ch) = text.chars().find(|&ch| pdfcraft_fonts::chinese_character(ch))
+    {
+        return crate::undrawable(ch);
+    }
     if text.chars().any(needs_japanese) {
         return no_japanese_font();
     }
@@ -350,6 +355,9 @@ fn needs_japanese(ch: char) -> bool {
 /// what the writer can do about it. A CJK character without a Japanese face in the build is about
 /// that build input, which is the one answer that changes it.
 pub(crate) fn no_glyph_for(face: &EmbeddedFace, ch: char) -> EditError {
+    if cfg!(windows) && pdfcraft_fonts::chinese_character(ch) {
+        return crate::undrawable(ch);
+    }
     if needs_japanese(ch) && pdfcraft_fonts::document_japanese_font().is_none() {
         return no_japanese_font();
     }

@@ -110,7 +110,7 @@ pub(super) fn apply_search(
     scope: egui::Id,
     index: &SearchIndex,
     rows: &[Vec<HostFontRow>],
-    favorites: &[String],
+    favorites: &mut Vec<String>,
     edits: &mut Vec<EditEvent<FormatTextChange>>,
 ) {
     let opened = committed(edits).iter().any(|change| matches!(change,FormatTextChange::HostFont(k) if k=="search"));
@@ -160,9 +160,26 @@ pub(super) fn apply_search(
                 |ui, range| {
                     for i in range {
                         let (key, name) = &results[i];
-                        if ui.selectable_label(false, *name).clicked() {
-                            pick = Some(key.clone());
-                        }
+                        ui.push_id(key, |ui| {
+                            ui.horizontal(|ui| {
+                                if let Some(family) = key.strip_prefix("installed:") {
+                                    let starred = favorites.iter().any(|f| f == family);
+                                    let label = format!("{} {name}", tl!("Favorite"));
+                                    let star = ui.small_button(if starred { "★" } else { "☆" }).on_hover_text(&label);
+                                    star.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), starred, &label));
+                                    if star.clicked() {
+                                        if starred {
+                                            favorites.retain(|f| f != family);
+                                        } else {
+                                            favorites.push(family.to_owned());
+                                        }
+                                    }
+                                }
+                                if ui.selectable_label(false, *name).clicked() {
+                                    pick = Some(key.clone());
+                                }
+                            })
+                        });
                     }
                 },
             );
@@ -199,7 +216,7 @@ mod tests {
         let ctx = egui::Context::default();
         let scope = egui::Id::unique("test-fonts");
         let pass = |events, edits: &mut Vec<_>| {
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| apply_search(ui, scope, &index, &[], &[], edits));
+            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| apply_search(ui, scope, &index, &[], &mut Vec::new(), edits));
         };
         pass(vec![], &mut edits);
         edits.clear();
