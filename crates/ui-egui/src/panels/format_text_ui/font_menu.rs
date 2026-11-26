@@ -110,6 +110,7 @@ pub(super) fn apply_search(
     scope: egui::Id,
     index: &SearchIndex,
     rows: &[Vec<HostFontRow>],
+    favorites: &[String],
     edits: &mut Vec<EditEvent<FormatTextChange>>,
 ) {
     let opened = committed(edits).iter().any(|change| matches!(change,FormatTextChange::HostFont(k) if k=="search"));
@@ -143,7 +144,12 @@ pub(super) fn apply_search(
                 .iter()
                 .filter(|(_, entry)| entry.aliases.iter().any(|s| s.contains(&needle)))
                 .map(|(f, entry)| (format!("installed:{f}"), entry.label(f, lang)));
-            let results: Vec<_> = local.chain(installed).collect();
+            let mut results: Vec<_> = local.chain(installed).collect();
+            results.sort_by_key(|(key, _)| match key.strip_prefix("installed:") {
+                None => 0,
+                Some(family) if favorites.iter().any(|f| f == family) => 1,
+                Some(_) => 2,
+            });
             if results.is_empty() {
                 ui.label(tl!("No results"));
             }
@@ -193,7 +199,7 @@ mod tests {
         let ctx = egui::Context::default();
         let scope = egui::Id::unique("test-fonts");
         let pass = |events, edits: &mut Vec<_>| {
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| apply_search(ui, scope, &index, &[], edits));
+            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| apply_search(ui, scope, &index, &[], &[], edits));
         };
         pass(vec![], &mut edits);
         edits.clear();

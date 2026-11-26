@@ -1567,9 +1567,13 @@ mod tests {
             let store = open_store();
             app.apply_settings(store.get());
             app.attach_settings(store);
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Inter-Regular.ttf");
-            let installed = crate::files::InstalledFonts::new(pdfcraft_engine::text_fonts::discover(&[path]));
+            let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+            let installed = crate::files::InstalledFonts::new(pdfcraft_engine::text_fonts::discover(&[
+                fonts.join("Inter-Regular.ttf"),
+                fonts.join("JetBrainsMono-Regular.ttf"),
+            ]));
             assert!(installed.catalog.family("Inter").is_some());
+            assert!(installed.catalog.family("JetBrains Mono").is_some(), "{:?}", installed.files);
             app.document_fonts = Some(installed);
             let depth = app.session.get(app.views[0].id).unwrap().undo_depth();
             let mut fx = Fixture::new(move |ui| {
@@ -1581,22 +1585,42 @@ mod tests {
             fx.in_room(Room::Window).settle();
             let field = fx.by_label("Font family").expect("family field");
             fx.click(&field).settle();
+            // Scroll past the host actions so both installed rows are on screen.
+            let at = fx.by_label("Reload").expect("font actions").center();
+            fx.frame(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    delta: egui::vec2(0., -280.),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ])
+            .settle();
             fx
         };
         let mut add = picker(false);
+        let mono_first = |fx: &Fixture| {
+            let inter = fx.by_label("Favorite Inter").expect("Inter").center().y;
+            let mono = fx.by_label("Favorite JetBrains Mono").expect("JetBrains Mono").center().y;
+            mono < inter
+        };
+        assert!(!mono_first(&add));
         // A complete search also parses as a family if the field loses focus.
-        add.type_text("Inter").settle();
-        let star = add.by_label("Favorite Inter").expect("installed family star");
+        add.type_text("JetBrains Mono").settle();
+        let star = add.by_label("Favorite JetBrains Mono").expect("installed family star");
         add.click(&star).settle();
-        assert_eq!(open_store().get().recent.favorite_font_families.as_deref().unwrap(), ["Inter"]);
+        assert_eq!(open_store().get().recent.favorite_font_families.as_deref().unwrap(), ["JetBrains Mono"]);
         drop(add);
 
         let mut edit = picker(true);
-        let filter = edit.by_label("Show favorite fonts").expect("favorites filter");
-        edit.click(&filter).settle();
-        let star = edit.by_label("Favorite Inter").expect("saved favorite in the other picker");
+        assert!(edit.by_label("Show favorite fonts").is_none());
+        assert!(edit.by_label("All Classes").is_none());
+        assert!(mono_first(&edit), "the previous session's star comes first");
+        let star = edit.by_label("Favorite JetBrains Mono").expect("saved favorite in the other picker");
         edit.click(&star).settle();
-        assert!(edit.by_label("Favorite Inter").is_none(), "unstarred family leaves the filtered list");
+        assert!(!mono_first(&edit), "unstarring restores the localized order");
         assert!(open_store().get().recent.favorite_font_families.as_deref().unwrap().is_empty());
     }
 

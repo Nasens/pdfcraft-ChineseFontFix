@@ -2107,3 +2107,14 @@ kind = "icon"
 usage = "UI icon, embedded via crates/ui-egui/src/icon_data.rs"
 sha256 = "327d197328f9feb1f88c36c9db04e9b00fe717d877459f92fcd892f5e4c349fa"
 
+
+[[asset]]
+path = "vendor/craft-font-manager/tests/fonts/NotoSansCJKsc-test.otf"
+title = "Noto Sans CJK SC test subset"
+author = "The Noto Project Authors"
+source = "https://github.com/storytold/craft-libs/tree/0a6e42b80bfd586aee6ee1144aa98cf1ea37a844/crates/ui-contract/tests/fonts"
+licence = "OFL-1.1"
+licence_file = "vendor/craft-font-manager/tests/fonts/OFL-NotoSansCJK.txt"
+kind = "font"
+usage = "Test-only font for the vendored font picker"
+sha256 = "44426ac5d7faf8d8d9a6b9253fa295baef92daf6ae037374010315fbad151379"

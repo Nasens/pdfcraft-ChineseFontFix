@@ -22,9 +22,7 @@ function Get-CraftFontNoticeRow([string] $rootPath, [string] $manifest, [string]
 function Get-CraftFontNotices([string] $FontRoot, [bool] $RequireChinese = $false) {
   $rootPath = (Resolve-Path -LiteralPath $FontRoot).Path
   $notices = @{}
-  $manifests = @('manifest.txt')
-  if ($RequireChinese) { $manifests += 'simplified-chinese-manifest.txt' }
-  foreach ($name in $manifests) {
+  foreach ($name in 'manifest.txt', 'simplified-chinese-manifest.txt') {
     $manifest = Join-Path $rootPath "fonts/$name"
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
       if ($name -eq 'manifest.txt' -or $RequireChinese) { throw "Missing font manifest: $manifest" }

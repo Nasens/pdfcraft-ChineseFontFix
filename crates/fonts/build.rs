@@ -2,7 +2,7 @@
 //! The recipe is craft-fonts' `docs/integration.md`; unset, `CRAFT_FONTS` is empty. It only reads
 //! the local checkout (no network). On wasm32 it embeds only the UI faces (BIZ UDPGothic Regular
 //! and any `Arab`, `Telu`, `Hebr`, `Thai` or `Deva` face), to keep the web build within hosting
-//! limits (Cloudflare Pages: 25 MiB per file). Non-Windows native builds also read the optional
+//! limits (Cloudflare Pages: 25 MiB per file). Native builds also read the optional
 //! `fonts/simplified-chinese-manifest.txt` (LXGW WenKai Lite); it is never embedded on wasm.
 //! `CRAFT_FONTS_REQUIRED` makes both the checkout and that native manifest required.
 
@@ -17,18 +17,23 @@ mod cjk_scripts;
 fn main() {
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_DIR");
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
-    let mut src = String::from("pub static CRAFT_FONTS: &[EmbeddedFace] = &[\n");
+    let (mut common, mut chinese) = (String::new(), String::new());
     let required = std::env::var_os("CRAFT_FONTS_REQUIRED").is_some();
     if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
         match craft_fonts(&dir, required) {
-            Ok(entries) => src.push_str(&entries),
+            Ok(entries) => (common, chinese) = entries,
             Err(e) if required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
             Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
         }
     } else if required {
         println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
     }
-    src.push_str("];\n");
+    // Windows PDF writers use the installed document face. Only the GUI references the
+    // full interface list, so the linker can omit WenKai from the Windows CLI executable.
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let ui = format!("&[\n{common}{chinese}]");
+    let document = if windows { format!("&[\n{common}]") } else { "CRAFT_UI_FONTS".to_owned() };
+    let src = format!("pub static CRAFT_UI_FONTS: &[EmbeddedFace] = {ui};\npub static CRAFT_FONTS: &[EmbeddedFace] = {document};\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, src) {
         println!("cargo::error=writing {}: {e}", out.display());
@@ -38,10 +43,11 @@ fn main() {
 /// The main manifest, plus the native-only Simplified Chinese manifest. The latter is optional
 /// for ordinary builds and required when `CRAFT_FONTS_REQUIRED` is set, so a required build can
 /// never pass the Chinese UI tests only by skipping them.
-fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> {
+fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<(String, String), String> {
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
-    let mut out = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
-    if !wasm && std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    let common = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
+    let mut hans = String::new();
+    if !wasm {
         let chinese = dir.join("fonts/simplified-chinese-manifest.txt");
         println!("cargo::rerun-if-changed={}", chinese.display());
         match chinese.try_exists() {
@@ -50,7 +56,7 @@ fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> 
             }
             Ok(false) => {}
             Ok(true) => match manifest(dir, &chinese, false, required) {
-                Ok(entries) => out.push_str(&entries),
+                Ok(entries) => hans = entries,
                 // A broken optional addition must never discard the main Japanese/symbol/RTL faces.
                 Err(e) if required => return Err(e),
                 Err(e) => println!("cargo::warning=skipping optional Chinese fonts: {e}"),
@@ -59,7 +65,7 @@ fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> 
             Err(e) => println!("cargo::warning=skipping optional Chinese fonts: {}: {e}", chinese.display()),
         }
     }
-    Ok(out)
+    Ok((common, hans))
 }
 
 /// One `EmbeddedFace { .. }` initialiser per manifest line, with the line's face index and role.

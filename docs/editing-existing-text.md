@@ -226,7 +226,7 @@ same way. What is still missing is an identity that survives save and reopen (de
 
 ## Adding Chinese text
 
-Choose **Edit PDF → Add Text** and type directly. On Windows, the selected font draws every character it supports. Missing Han characters and Chinese punctuation use the installed Microsoft YaHei Regular face if its permissions allow editable document embedding. For example, choosing Inter for `ABC居住123` keeps the Latin letters and digits in Inter. If Microsoft YaHei is unavailable, select or load another embeddable Chinese font. The Windows package carries neither Microsoft YaHei nor LXGW WenKai Lite. Other native builds that include LXGW WenKai Lite use it for Chinese fallback.
+Choose **Edit PDF → Add Text** and type directly. On Windows, the selected font draws every character it supports. Missing Han characters and Chinese punctuation use the installed Microsoft YaHei Regular face if its permissions allow editable document embedding. For example, choosing Inter for `ABC居住123` keeps the Latin letters and digits in Inter. If Microsoft YaHei is unavailable, select or load another embeddable Chinese font. The Windows interface uses bundled LXGW WenKai Lite. PDF text uses Microsoft YaHei from the local system when it needs a Chinese fallback. Other native builds that include LXGW WenKai Lite use it for Chinese fallback.
 
 The Windows writer embeds the TrueType program in the PDF, so a recipient can view the text without installing the font. This can increase the PDF size. Font embedding in editable documents is governed by the font's embedding permissions. [Microsoft’s font redistribution FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)
 

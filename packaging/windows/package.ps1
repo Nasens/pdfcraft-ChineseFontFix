@@ -76,7 +76,14 @@ if (-not $SkipBuild) {
   [Environment]::SetEnvironmentVariable($flagVar, '-C target-feature=+crt-static')
   # Fail the build (rather than warn) if the icon/VERSIONINFO can't be embedded.
   $env:PDFCRAFT_REQUIRE_WINRES = '1'
-  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
+  # Optimize the installer binaries for size while retaining the full desktop and CLI feature sets.
+  $previousOptLevel = $env:CARGO_PROFILE_RELEASE_OPT_LEVEL
+  try {
+    $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 'z'
+    Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
+  } finally {
+    $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = $previousOptLevel
+  }
 }
 
 $Bin = Join-Path $TargetDir "$Target\release"
@@ -129,9 +136,9 @@ New-Item -ItemType Directory -Force -Path $Docs | Out-Null
 $HasCraftFontLicences = 0
 if ($env:CRAFT_FONTS_DIR) {
   . (Join-Path $PSScriptRoot 'font-notices.ps1')
-  # Validate the Windows font manifest before copying anything. One family's notice cannot
+  # Validate both native manifests before copying anything. One family's notice cannot
   # stand in for another's; retain complete files, including copyright and reserved names.
-  $fontNotices = @(Get-CraftFontNotices $env:CRAFT_FONTS_DIR)
+  $fontNotices = @(Get-CraftFontNotices $env:CRAFT_FONTS_DIR (Test-Path Env:CRAFT_FONTS_REQUIRED))
   foreach ($ofl in $fontNotices) {
     Copy-Item -LiteralPath $ofl.FullName -Destination (Join-Path $Docs "OFL-$($ofl.Directory.Name).txt")
     $HasCraftFontLicences = 1

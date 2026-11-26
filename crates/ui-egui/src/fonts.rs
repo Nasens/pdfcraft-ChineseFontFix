@@ -74,7 +74,7 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         // and other text symbols.
         .egui_face("Hack", &[proportional, monospace, medium, semibold])
         .emoji(emoji)
-        .craft_faces(pdfcraft_fonts::CRAFT_FONTS)
+        .craft_faces(pdfcraft_fonts::CRAFT_UI_FONTS)
         .languages(&codes)
         .ui_language(lang.code())
         .cjk_rows(CjkRows::Grow);

@@ -15,7 +15,7 @@ pub(crate) mod font_menu;
 
 use craft::behavior::EditEvent;
 #[cfg(not(target_arch = "wasm32"))]
-use craft::font_manager::picker::{FontFilters, FontPickerSettings, FontPreviewSize, HostFontGroup, HostFontRow};
+use craft::font_manager::picker::{FontPickerSettings, FontPreviewSize, HostFontGroup, HostFontRow};
 #[cfg(not(target_arch = "wasm32"))]
 use craft::text::ui::character::FontPickerSource;
 use craft::text::ui::character::{
@@ -504,11 +504,9 @@ fn show(
         settings.preview = FontPreviewSize::None;
         // The host Recent group covers standard PDF fonts as well as installed families.
         settings.recent_limit = 0;
+        settings.favorites_first = true;
         app.installed_document_fonts(false);
         let installed = app.document_fonts.as_ref();
-        let filters_id = scope.with("font-filters");
-        let previous_filters = ui.data(|data| data.get_temp::<FontFilters>(filters_id)).unwrap_or_default();
-        let mut filters = previous_filters.clone();
         let rows = font_groups(matches!(target, Target::Paragraph(_)).then_some(sources), installed.map(|i| i.files.as_slice()));
         let catalog = installed.map_or(&*EMPTY, |i| &i.catalog);
         static NO_FAMILIES: std::sync::LazyLock<font_menu::SearchIndex> = std::sync::LazyLock::new(Default::default);
@@ -518,31 +516,24 @@ fn show(
         let mut groups: Vec<_> =
             shortcuts.iter().filter(|(_, items)| !items.is_empty()).map(|(title, items)| HostFontGroup::new(title.clone(), items)).collect();
         groups.extend(rows.iter().map(|rows| HostFontGroup::new(None, rows)));
-        let source = FontPickerSource::new(catalog)
-            .host(if filters.any() { &[] } else { &groups })
-            .current_host(v.font.as_ref().map(FontPick::key))
-            .settings(Bind::bound(&mut settings))
-            .filters(Bind::bound(&mut filters));
+        let source =
+            FontPickerSource::new(catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key)).settings(Bind::bound(&mut settings));
         let mut output = text.font_picker(source).show(ui);
         let favorites_changed = settings.favorites != app.favorite_font_families;
-        let toggled = favorites_changed || filters != previous_filters;
         // The row star toggles on press. Releasing it can separately commit an exact
         // font search when the field loses focus. Both events belong to the same click.
         let gesture = scope.with("font-toggle-press");
         let (pressed, released) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
         let released_toggle = ui.data_mut(|data| {
             if pressed {
-                data.insert_temp(gesture, toggled);
+                data.insert_temp(gesture, favorites_changed);
             }
             released && data.remove_temp::<bool>(gesture).unwrap_or_default()
         });
-        if toggled || released_toggle {
+        if favorites_changed || released_toggle {
             output.edits.retain(|event| !matches!(event.value(), Some(FormatTextChange::Character(CharacterChange::Family(_)))));
         }
-        if filters != previous_filters {
-            ui.data_mut(|data| data.insert_temp(filters_id, filters));
-        }
-        font_menu::apply_search(ui, scope, index, &rows, &mut output.edits);
+        font_menu::apply_search(ui, scope, index, &rows, &settings.favorites, &mut output.edits);
         if favorites_changed {
             app.favorite_font_families = settings.favorites;
             app.save_settings();

@@ -23,7 +23,7 @@ pub fn ui_japanese_fonts() -> Vec<&'static EmbeddedFace> {
 /// Empty when built without craft-fonts (Chinese text then shows the font system's
 /// replacement glyph, the same degraded mode as Japanese without craft-fonts).
 pub fn ui_chinese_fonts() -> Vec<&'static EmbeddedFace> {
-    CRAFT_FONTS.iter().filter(|f| f.has_script("Hans")).collect()
+    CRAFT_UI_FONTS.iter().filter(|f| f.has_script("Hans")).collect()
 }
 
 /// The `Arab` craft-fonts faces for Arabic-script interface text (file names, document titles),
@@ -100,7 +100,7 @@ fn hebrew_face(faces: &[EmbeddedFace], bold: bool) -> Option<&EmbeddedFace> {
 /// metrics then sink it below the line. Preferring the UI language's face keeps one line in
 /// one face with one baseline.
 pub fn ui_cjk_fonts(prefer_hans: bool) -> Vec<&'static EmbeddedFace> {
-    order_cjk(CRAFT_FONTS.iter(), prefer_hans)
+    order_cjk(CRAFT_UI_FONTS.iter(), prefer_hans)
 }
 
 fn order_cjk<'a>(faces: impl IntoIterator<Item = &'a EmbeddedFace>, prefer_hans: bool) -> Vec<&'a EmbeddedFace> {
@@ -355,7 +355,7 @@ mod tests {
         let ui = ui_japanese_fonts();
         assert_eq!(ui.len(), CRAFT_FONTS.iter().filter(|f| f.has_script("Jpan")).count());
         let ui_zh = ui_chinese_fonts();
-        assert_eq!(ui_zh.len(), CRAFT_FONTS.iter().filter(|f| f.has_script("Hans")).count());
+        assert_eq!(ui_zh.len(), CRAFT_UI_FONTS.iter().filter(|f| f.has_script("Hans")).count());
         if CRAFT_FONTS.is_empty() {
             eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese faces, as expected");
             assert!(SHIPPORI_MINCHO.is_none() && ui.is_empty() && ui_zh.is_empty());

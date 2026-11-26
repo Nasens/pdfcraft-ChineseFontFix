@@ -1,5 +1,11 @@
 # Vendored crates
 
+## craft-font-manager
+
+The two document font pickers use a stable favorites-first sort in the installed family list.
+This is the font-manager crate from [craft-libs at the workspace pin](https://github.com/storytold/craft-libs/tree/0a6e42b80bfd586aee6ee1144aa98cf1ea37a844/crates/font-manager).
+The opt-in setting and ranking are in `src/picker.rs` and `src/picker/rank.rs`. The standalone manifest uses the same framework revision. The picker tests use the application's Inter faces and the upstream Noto CJK test subset.
+
 ## edit-session
 
 Document Properties uses the dependency-free draft state machine from
