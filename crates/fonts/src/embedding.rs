@@ -189,7 +189,7 @@ pub fn embed(doc: &mut Document, fonts: &mut Dict, bytes: &[u8], family: &str) -
         .filter(|(_, gid)| gid.to_u32() > 0)
         .filter_map(|(cp, gid)| char::from_u32(cp).map(|c| (c.to_string(), gid)))
         .collect();
-    embed_mapping(doc, fonts, bytes, family, &mappings)
+    embed_text_mapping(doc, fonts, bytes, family, &mappings).map(|(name, _)| name)
 }
 
 /// Explicit glyph mapping for shaped text. A CID can represent a contextual glyph or a
@@ -201,12 +201,45 @@ pub fn embed_mapping(
     family: &str,
     mappings: &[(String, skrifa::GlyphId)],
 ) -> Result<String, String> {
+    // Existing callers emit sequential codes starting at 1.
+    write_mapping(doc, fonts, bytes, family, mappings, false).map(|(name, _)| name)
+}
+
+/// Embed selected document text and return the PDF character code for each input
+/// mapping. Prefer Identity-H for CFF so extractors need only its ToUnicode map.
+/// Multiple Unicode clusters sharing a glyph still get distinct character codes.
+pub fn embed_text_mapping(
+    doc: &mut Document,
+    fonts: &mut Dict,
+    bytes: &[u8],
+    family: &str,
+    mappings: &[(String, skrifa::GlyphId)],
+) -> Result<(String, Vec<u16>), String> {
+    write_mapping(doc, fonts, bytes, family, mappings, true)
+}
+
+fn write_mapping(
+    doc: &mut Document,
+    fonts: &mut Dict,
+    bytes: &[u8],
+    family: &str,
+    mappings: &[(String, skrifa::GlyphId)],
+    prefer_identity: bool,
+) -> Result<(String, Vec<u16>), String> {
+    use skrifa::raw::ps::cff::CffFontRef;
     validate(bytes)?;
     if mappings.len() > 65_534 || mappings.iter().any(|(s, _)| s.len() > 4096) {
         return Err("shaped font mapping exceeds its budget".into());
     }
     let font = FontRef::new(bytes).map_err(|e| e.to_string())?;
     let cff = font.glyf().is_err();
+    let charset = if cff {
+        let table = font.cff().map_err(|e| e.to_string())?;
+        let program = CffFontRef::new_cff(table.offset_data().as_bytes(), 0, None).map_err(|_| "invalid CFF program")?;
+        if program.is_cid() { Some(program.charset().ok_or("missing CFF charset")?) } else { None }
+    } else {
+        None
+    };
     let loc = LocationRef::default();
     let m = font.metrics(Size::unscaled(), loc);
     let scale = 1000.0 / f64::from(m.units_per_em);
@@ -227,19 +260,32 @@ pub fn embed_mapping(
         }
         gids.extend_from_slice(&glyph.to_be_bytes());
         widths.push(Object::Real(width));
-        cff_widths.insert(glyph, width);
-        cid_mappings.push(CidMapping { cid, glyph, width, unicode });
+        // A CID-keyed CFF charset maps glyph indices to native CIDs. They need
+        // not coincide, particularly when a collection contains a subset face.
+        let descendant_cid = match &charset {
+            Some(cs) => cs.string_id(*gid).map_err(|_| "glyph has no CFF CID")?.to_u16(),
+            None => glyph,
+        };
+        cff_widths.insert(descendant_cid, width);
+        cid_mappings.push(CidMapping { cid, glyph: descendant_cid, width, unicode });
     }
-    let cid_encoding = build_cid_encoding_cmap(&cid_mappings);
+    let identity_cff = cff && prefer_identity && cff_widths.len() == cid_mappings.len();
+    if identity_cff {
+        for mapping in &mut cid_mappings {
+            mapping.cid = mapping.glyph;
+        }
+    }
+    let codes = cid_mappings.iter().map(|m| m.cid).collect();
+    let cid_encoding = (cff && !identity_cff).then(|| build_cid_encoding_cmap(&cid_mappings));
     let cmap = build_to_unicode_cmap(&cid_mappings);
     let name = family.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>();
     if name.is_empty() || name.len() > 128 {
         return Err("the font family name is invalid".into());
     }
-    let glyph_map = if cff { cid_encoding.as_bytes() } else { gids.as_slice() };
+    let glyph_map = if cff { cid_encoding.as_ref().map(|s| s.as_bytes()) } else { Some(gids.as_slice()) };
     let mut programs = ProgramMatch::new(bytes);
     if let Some(resource) = same_resource(doc, fonts, &name, &mut programs, glyph_map, cmap.as_bytes()) {
-        return Ok(resource);
+        return Ok((resource, codes));
     }
     let bounds = m.bounds.ok_or("font has no outline bounds")?;
     // Reuse the program another resource of this page already has, else one registered on another
@@ -259,14 +305,14 @@ pub fn embed_mapping(
     let desc = Object::Ref(doc.add(Object::Dict(descriptor)));
     let cid = build_cid_font_dict(doc, &name, desc, cff, cff_widths, gids, widths);
     let descendant = Object::Ref(doc.add(Object::Dict(cid)));
-    let top = build_type0_font_dict(doc, &name, descendant, cff.then(|| cid_encoding.into_bytes()), cmap.into_bytes());
+    let top = build_type0_font_dict(doc, &name, descendant, cid_encoding.map(String::into_bytes), cmap.into_bytes());
     let mut index = 0usize;
     while fonts.contains(format!("PCFull{index}").as_bytes()) {
         index = index.saturating_add(1);
     }
     let resource = format!("PCFull{index}");
     fonts.set(resource.as_bytes().to_vec(), Object::Ref(doc.add(Object::Dict(top))));
-    Ok(resource)
+    Ok((resource, codes))
 }
 
 /// Whether the stream `object` refers to decodes to `expected`.
@@ -351,13 +397,16 @@ fn written<'a>(doc: &'a Document, fonts: &'a Dict) -> impl Iterator<Item = Writt
 
 /// A resource in `fonts` that already is this embedding: the same font name, program, glyph map
 /// and Unicode map. Editing the same text again reuses it instead of adding another copy.
-fn same_resource(doc: &Document, fonts: &Dict, name: &str, programs: &mut ProgramMatch, glyph_map: &[u8], unicode: &[u8]) -> Option<String> {
+fn same_resource(doc: &Document, fonts: &Dict, name: &str, programs: &mut ProgramMatch, glyph_map: Option<&[u8]>, unicode: &[u8]) -> Option<String> {
     written(doc, fonts)
         .find(|w| {
             let glyphs = w.cid.get(b"CIDToGIDMap").or_else(|| w.top.get(b"Encoding"));
             w.top.name(b"BaseFont") == Some(name.as_bytes())
                 && stream_is(doc, w.top.get(b"ToUnicode"), unicode)
-                && stream_is(doc, glyphs, glyph_map)
+                && match glyph_map {
+                    Some(bytes) => stream_is(doc, glyphs, bytes),
+                    None => w.cid.get(b"CIDToGIDMap").is_none() && w.top.name(b"Encoding") == Some(b"Identity-H"),
+                }
                 && programs.written(doc, w)
         })
         .map(|w| w.resource)
@@ -368,6 +417,26 @@ mod tests {
     use super::*;
     use crate::pdf::Metrics;
     use pdfcraft_cos::Stream;
+
+    #[test]
+    fn cff_text_uses_native_cids_and_preserves_aliases() {
+        let bytes = include_bytes!("../../../vendor/craft-font-manager/tests/fonts/NotoSansCJKsc-test.otf");
+        let font = FontRef::new(bytes).unwrap();
+        let (cp, glyph) = font.charmap().mappings().find(|(_, g)| g.to_u32() != 0).unwrap();
+        let text = char::from_u32(cp).unwrap().to_string();
+        let mut doc = Document::new_empty();
+        let mut fonts = Dict::new();
+        let (name, codes) = embed_text_mapping(&mut doc, &mut fonts, bytes, "Test", &[(text.clone(), glyph)]).unwrap();
+        let top = doc.dict(fonts.get(name.as_bytes()).unwrap()).unwrap();
+        assert_eq!(top.name(b"Encoding"), Some(b"Identity-H".as_slice()));
+        assert_eq!(Metrics::from_dict(&doc, &top).decode(&codes[0].to_be_bytes()), text);
+        let (name, codes) = embed_text_mapping(&mut doc, &mut fonts, bytes, "Test", &[(text.clone(), glyph), ("alias".into(), glyph)]).unwrap();
+        assert_ne!(codes[0], codes[1]);
+        let top = doc.dict(fonts.get(name.as_bytes()).unwrap()).unwrap();
+        let metrics = Metrics::from_dict(&doc, &top);
+        assert_eq!(metrics.decode(&codes[0].to_be_bytes()), text);
+        assert_eq!(metrics.decode(&codes[1].to_be_bytes()), "alias");
+    }
 
     #[test]
     fn full_unicode_embedding_keeps_outlines_advances_and_roundtrip_codes() {

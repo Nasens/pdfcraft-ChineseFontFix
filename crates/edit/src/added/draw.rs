@@ -121,8 +121,9 @@ fn draw_document_font(
                 for glyph in &run.glyphs {
                     let key = (glyph.text.clone(), glyph.id);
                     codes.entry(key.clone()).or_insert_with(|| {
+                        let index = mappings.len();
                         mappings.push(key);
-                        mappings.len()
+                        index
                     });
                 }
             }
@@ -130,7 +131,8 @@ fn draw_document_font(
         rows.push((line, rtl, para, runs));
     }
     let mut available = taken.clone();
-    let source = pdfcraft_fonts::embedding::embed_mapping(doc, &mut available, face.bytes(), face.name(), &mappings).map_err(EditError::Invalid)?;
+    let (source, character_codes) =
+        pdfcraft_fonts::embedding::embed_text_mapping(doc, &mut available, face.bytes(), face.name(), &mappings).map_err(EditError::Invalid)?;
     let font = available.get(source.as_bytes()).cloned().ok_or_else(|| EditError::Invalid("missing embedded face".into()))?;
     // Each item owns its local name. Redrawing/deleting it uses the existing PCAr resource cleanup.
     let alias = (0usize..).map(|i| format!("PCArFace{i}")).find(|s| !taken.contains(s.as_bytes())).unwrap_or_default();
@@ -171,7 +173,7 @@ fn draw_document_font(
                         let gx = pen + glyph.position[0] * t.size + spacing;
                         let gy = y + glyph.position[1] * t.size;
                         spacing += glyph.text.chars().count() as f64 * t.char_spacing + glyph.text.matches(' ').count() as f64 * word_spacing;
-                        let cid = codes[&(glyph.text, glyph.id)];
+                        let cid = character_codes[codes[&(glyph.text, glyph.id)]];
                         let _ = writeln!(out, "1 0 0 1 {} {} Tm <{cid:04X}> Tj", n(gx), n(gy));
                     }
                     pen += r.advance * t.size + spacing;
