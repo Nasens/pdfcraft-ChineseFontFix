@@ -21,7 +21,7 @@ struct FallbackGroup {
 
 struct FallbackBuilder {
     groups: Vec<FallbackGroup>,
-    names: std::collections::BTreeMap<(String, bool, char), usize>,
+    names: std::collections::BTreeMap<(String, bool, bool, char), usize>,
     glyphs: usize,
     per_font: usize,
     budget: usize,
@@ -281,7 +281,7 @@ impl CharacterPreparation<'_> {
                 } else if let Some(name) = resolver.encodable_font(source, &text, requested)? {
                     name
                 } else if needs_type3(&text) {
-                    fallback.prepare(source, ch, &text, chars.len())?
+                    fallback.prepare(source, ch, &text, chars.len(), requested.is_some())?
                 } else {
                     let name = resolver.substitute_font(source);
                     substituted = Some(source_family(&source.base_font).base_font(source.bold, source.italic).to_owned());
@@ -323,13 +323,18 @@ impl FallbackBuilder {
         }
     }
 
-    fn prepare(&mut self, source: &TextLine, ch: char, text: &str, position: usize) -> Result<String, EditError> {
-        let key = (source.base_font.clone(), source.bold, ch);
+    fn prepare(&mut self, source: &TextLine, ch: char, text: &str, position: usize, explicit: bool) -> Result<String, EditError> {
+        let prefer_chinese = explicit && pdfcraft_fonts::chinese_character(ch);
+        let key = (source.base_font.clone(), source.bold, prefer_chinese, ch);
         let group_index = if let Some(index) = self.names.get(&key) {
             *index
         } else {
             let (faces, _) = type3_faces(text, source_family(&source.base_font), source.bold)?;
-            let face = fallback_face(&faces, &[ch], |face, ch| japanese_glyph_from(face, ch).is_ok()).ok_or_else(|| no_fallback_font(text))?;
+            let face = pdfcraft_fonts::ShapedScript::Chinese
+                .font()
+                .filter(|_| prefer_chinese && pdfcraft_fonts::chinese_has(ch))
+                .or_else(|| fallback_face(&faces, &[ch], |face, ch| japanese_glyph_from(face, ch).is_ok()))
+                .ok_or_else(|| no_fallback_font(text))?;
             let index = self.groups.iter().position(|group| std::ptr::eq(group.face, face)).unwrap_or_else(|| {
                 let index = self.groups.len();
                 self.groups.push(FallbackGroup { face, seen: Default::default(), glyphs: Vec::new(), positions: Vec::new() });

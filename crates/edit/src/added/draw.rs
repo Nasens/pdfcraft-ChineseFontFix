@@ -121,17 +121,19 @@ fn draw_document_font(
     let mut codes = HashMap::new();
     let mut rows = Vec::new();
     for (line, rtl, para) in wrapped(t) {
-        let shaped = pdfcraft_fonts::source_shaping::shape(face.bytes(), &line).map_err(EditError::Invalid)?;
-        let mut row = Vec::new();
-        for glyph in shaped.glyphs {
-            let key = (glyph.text.clone(), glyph.id);
-            let cid = *codes.entry(key.clone()).or_insert_with(|| {
-                mappings.push(key);
-                mappings.len()
-            });
-            row.push((glyph, cid));
+        let runs = super::layout::document_runs(face, &line, rtl)?;
+        for run in &runs {
+            if let super::layout::DocumentRun::Primary(run) = run {
+                for glyph in &run.glyphs {
+                    let key = (glyph.text.clone(), glyph.id);
+                    codes.entry(key.clone()).or_insert_with(|| {
+                        mappings.push(key);
+                        mappings.len()
+                    });
+                }
+            }
         }
-        rows.push((line, rtl, para, shaped.advance, row));
+        rows.push((line, rtl, para, runs));
     }
     let mut available = taken.clone();
     let source = pdfcraft_fonts::embedding::embed_mapping(doc, &mut available, face.bytes(), face.name(), &mappings).map_err(EditError::Invalid)?;
@@ -140,22 +142,48 @@ fn draw_document_font(
     let alias = (0usize..).map(|i| format!("PCArFace{i}")).find(|s| !taken.contains(s.as_bytes())).unwrap_or_default();
     let mut fonts = Dict::new();
     fonts.set(alias.as_bytes().to_vec(), font);
+    use super::layout::DocumentRun;
+    let fallback = ShapedFonts::new(
+        rows.iter()
+            .flat_map(|(_, _, _, rs)| rs.iter())
+            .filter_map(|r| match r {
+                DocumentRun::Chinese(cs) => Some(cs.iter()),
+                _ => None,
+            })
+            .flatten(),
+        shaped_glyph,
+        taken,
+        &mut fonts,
+        "PCArCJK",
+        &mut |o| Object::Ref(doc.add(o)),
+    )
+    .map_err(|(e, c)| chinese_error(e, &c.text))?;
     res.set(b"Font".to_vec(), Object::Dict(fonts));
     let paragraphs: Vec<_> = rows.iter().map(|r| r.2).collect();
     let rect = norm(t.rect);
     let _ = writeln!(out, "BT {} /{alias} {} Tf", t.fill_op(), n(t.size));
-    for (i, (line, rtl, _, advance, glyphs)) in rows.into_iter().enumerate() {
-        let width = advance * t.size + t.char_spacing * line.chars().count() as f64;
-        let (x, word_spacing) = placed(t, rect, &paragraphs, i, width, line.matches(' ').count(), rtl);
+    for (i, (line, rtl, _, runs)) in rows.into_iter().enumerate() {
+        let width = runs.iter().map(DocumentRun::advance).sum::<f64>() * t.size + t.char_spacing * line.chars().count() as f64;
+        let (mut pen, word_spacing) = placed(t, rect, &paragraphs, i, width, line.matches(' ').count(), rtl);
         let y = rect[3] - (i as f64 * 1.2 + 0.95) * t.size;
         let logical: String = line.encode_utf16().map(|u| format!("{u:04X}")).collect();
         let _ = writeln!(out, "/Span <</ActualText <FEFF{logical}>>> BDC");
-        let mut spacing = 0.0;
-        for (glyph, cid) in glyphs {
-            let gx = x + glyph.position[0] * t.size + spacing;
-            let gy = y + glyph.position[1] * t.size;
-            let _ = writeln!(out, "1 0 0 1 {} {} Tm <{cid:04X}> Tj", n(gx), n(gy));
-            spacing += glyph.text.chars().count() as f64 * t.char_spacing + glyph.text.matches(' ').count() as f64 * word_spacing;
+        for run in runs {
+            match run {
+                DocumentRun::Chinese(cs) => pen = fallback.show(out, &cs, pen, y, t.size, t.char_spacing, word_spacing, &mut None),
+                DocumentRun::Primary(r) => {
+                    let _ = writeln!(out, "/{alias} {} Tf", n(t.size));
+                    let mut spacing = 0.0;
+                    for glyph in r.glyphs {
+                        let gx = pen + glyph.position[0] * t.size + spacing;
+                        let gy = y + glyph.position[1] * t.size;
+                        spacing += glyph.text.chars().count() as f64 * t.char_spacing + glyph.text.matches(' ').count() as f64 * word_spacing;
+                        let cid = codes[&(glyph.text, glyph.id)];
+                        let _ = writeln!(out, "1 0 0 1 {} {} Tm <{cid:04X}> Tj", n(gx), n(gy));
+                    }
+                    pen += r.advance * t.size + spacing;
+                }
+            }
         }
         out.extend_from_slice(b"EMC\n");
     }

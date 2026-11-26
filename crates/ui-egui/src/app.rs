@@ -175,7 +175,7 @@ impl PdfCraftApp {
     pub fn with_intake(ctx: &egui::Context, intake: FileIntake) -> Self {
         let services = AppServices::system(ctx, intake);
         let (files, panels) = craft::dialogs::service::FileService::new(services.wake.clone());
-        let host = Host::builder(APP_INFO).files(Arc::new(files)).build();
+        let host = Host::builder(APP_INFO).files(Arc::new(files)).i18n(i18n::shared()).build();
         let mut app = Self::with_host(Arc::new(host), services);
         app.file_panels = Some(panels);
         app
@@ -354,6 +354,7 @@ impl PdfCraftApp {
             all_tools_query: String::new(),
             all_tools_tab: (None, false),
             recent: Vec::new(),
+            recent_font_families: Vec::new(),
             recent_limit: crate::RECENT_FILES_DEFAULT,
             recent_view: craft::ui::shell::RecentView::List,
             recent_sort: craft::ui::shell::RecentSort::Opened,

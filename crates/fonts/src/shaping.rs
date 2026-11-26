@@ -57,6 +57,13 @@ pub fn chinese_has(c: char) -> bool {
     face(ShapedScript::Chinese).is_some_and(|(font, _)| font.charmap().map(c).is_some_and(|id| id.to_u32() != 0))
 }
 
+pub fn chinese_advance(c: char) -> Option<f64> {
+    let (f, _) = face(ShapedScript::Chinese)?;
+    let id = f.charmap().map(c).filter(|id| id.to_u32() != 0)?;
+    let units = f.metrics(Size::unscaled(), LocationRef::default()).units_per_em.max(1);
+    Some(f64::from(f.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(id)?) / f64::from(units))
+}
+
 pub fn shape_chinese(text: &str, rtl: bool) -> Result<Vec<ShapedCluster>, GlyphError> {
     shape_script(text, rtl, ShapedScript::Chinese)
 }

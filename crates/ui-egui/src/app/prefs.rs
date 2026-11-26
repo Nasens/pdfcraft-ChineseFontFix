@@ -246,6 +246,7 @@ impl PdfCraftApp {
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
         let dock = settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side) };
         let recent = settings::Recent {
+            font_families: Some(self.recent_font_families.clone()),
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
             recent_view: name_of(&self.recent_view),
@@ -294,6 +295,7 @@ impl PdfCraftApp {
 
     /// The recent files, how Home lists them and how many are kept.
     fn apply_recent(&mut self, s: &settings::Recent) {
+        self.recent_font_families = s.font_families.iter().flatten().take(10).cloned().collect();
         if let Some(entries) = parsed(&s.recent).as_ref().and_then(serde_json::Value::as_array) {
             let files: Vec<crate::RecentFile> = entries.iter().filter_map(|e| serde_json::from_value(e.clone()).ok()).collect();
             // Entries whose files are gone leave once the window is up: asking here could block

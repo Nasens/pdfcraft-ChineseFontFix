@@ -234,10 +234,17 @@ impl ContentView {
     pub(crate) fn paint_draft(&self, content: &ContentPainterCx<'_>) {
         use craft::ui::fonts::{FaceBytes, FaceState};
         use craft::ui::primitives::FacesCx;
-        *self.preview_face.borrow_mut() = self.draft.as_ref().and_then(|d| d.style.document_font.as_ref()).and_then(|font| {
+        *self.preview_face.borrow_mut() = self.draft.as_ref().and_then(|d| {
+            let font = d.style.document_font.as_ref()?;
+            const WENKAI: &str = "pdfcraft-bundled-wenkai";
+            if d.text.chars().any(pdfcraft_fonts::chinese_character)
+                && let Some(face) = pdfcraft_fonts::ShapedScript::Chinese.font()
+            {
+                content.document_face(WENKAI, || move || Some(FaceBytes::new(Arc::from(face.bytes), 0)));
+            }
             match content.document_face(font.key(), || {
                 let bytes = Arc::clone(font.bytes());
-                move || Some(FaceBytes::new(bytes, 0))
+                move || Some(FaceBytes::new(bytes, 0).chain([WENKAI]))
             }) {
                 FaceState::Ready(face) => Some((font.key().to_owned(), face.family())),
                 _ => None,

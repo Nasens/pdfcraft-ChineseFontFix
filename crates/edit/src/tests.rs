@@ -15724,7 +15724,17 @@ fn chosen_added_face_survives_retyping_copying_and_switching_back() {
     let Content::Text(copy) = list_added(&reopen(&other))[0].content.clone() else { panic!() };
     assert_eq!(copy.document_font, Some(face));
     assert_eq!(copy.text, saved.text);
-    saved.text = "阿".into();
+    if pdfcraft_fonts::chinese_has('居') {
+        for input in ["ABC居住123", "居"] {
+            saved.text = input.into();
+            assert_eq!(crate::added::first_undrawable(&saved), None);
+            update_content(&mut doc, 0, 0, &Content::Text(saved.clone())).unwrap();
+            let Content::Text(again) = list_added(&reopen(&doc))[0].content.clone() else { panic!() };
+            assert_eq!(again.document_font, saved.document_font);
+            assert_eq!(again.text, input);
+        }
+    }
+    saved.text = "\u{10ffff}".into();
     assert!(update_content(&mut doc, 0, 0, &Content::Text(saved.clone())).is_err());
     saved.text = "Standard again".into();
     saved.set_family(Family::Times);

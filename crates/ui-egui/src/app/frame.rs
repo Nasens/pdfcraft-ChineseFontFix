@@ -11,6 +11,13 @@ impl PdfCraftApp {
     pub(super) fn prepare_raw_input(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
         self.set_title_bar_choice(ctx, self.title_bar_choice);
         self.control_before_input(ctx);
+        // Framework controls (including font family names) use the host's current language.
+        if let Some(catalogs) = self.host.i18n()
+            && let Some(language) = catalogs.from_code(crate::i18n::Lang::from_pref(&self.language).code())
+            && self.host.lang() != language
+        {
+            self.host = std::sync::Arc::new(self.host.with_lang(language));
+        }
         embed::before_input(ctx, |output| {
             for fired in &output.fired {
                 self.run_fired(ctx, fired);

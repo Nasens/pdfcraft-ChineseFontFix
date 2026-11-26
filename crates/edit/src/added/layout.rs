@@ -37,7 +37,7 @@ pub(super) fn wrapped(t: &AddedText) -> Vec<(String, bool, usize)> {
     let mut out = Vec::new();
     for (index, para) in t.text.split('\n').enumerate() {
         if let Some(face) = &t.document_font {
-            let widths = pdfcraft_fonts::embedding::character_advances(face.bytes(), para).unwrap_or_default();
+            let widths = document_advances(face, para);
             let mut atoms: Vec<(String, f64)> = Vec::new();
             for (c, advance) in widths {
                 let w = advance.unwrap_or(0.0) * t.size + t.char_spacing;
@@ -234,10 +234,7 @@ pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
 /// keeps it open.
 pub fn first_undrawable(t: &AddedText) -> Option<char> {
     if let Some(face) = &t.document_font {
-        return pdfcraft_fonts::embedding::character_advances(face.bytes(), &t.text)?
-            .into_iter()
-            .find(|(c, w)| *c != '\n' && !is_bidi_control(*c) && w.is_none())
-            .map(|(c, _)| c);
+        return document_advances(face, &t.text).into_iter().find(|(c, w)| *c != '\n' && !is_bidi_control(*c) && w.is_none()).map(|(c, _)| c);
     }
     if let Some(c) = t.text.chars().find(|&c| pdfcraft_fonts::chinese_character(c) && !pdfcraft_fonts::chinese_has(c)) {
         return Some(c);
@@ -460,6 +457,76 @@ fn copy_key(c: &Content) -> Content {
     }
 }
 
+/// Keep the selected face wherever it has a glyph. Only a missing Chinese character
+/// with a real WenKai glyph qualifies for fallback.
+fn document_advances(face: &super::AddedFont, text: &str) -> Vec<(char, Option<f64>)> {
+    let mut widths = pdfcraft_fonts::embedding::character_advances(face.bytes(), text).unwrap_or_default();
+    for (ch, width) in &mut widths {
+        if width.is_none() && pdfcraft_fonts::chinese_character(*ch) {
+            *width = pdfcraft_fonts::chinese_advance(*ch);
+        }
+    }
+    widths
+}
+
+pub(super) enum DocumentRun {
+    Primary(pdfcraft_fonts::source_shaping::ShapedRun),
+    Chinese(Vec<pdfcraft_fonts::ShapedCluster>),
+}
+
+impl DocumentRun {
+    pub(super) fn advance(&self) -> f64 {
+        match self {
+            Self::Primary(r) => r.advance,
+            Self::Chinese(cs) => cs.iter().map(|c| c.advance).sum(),
+        }
+    }
+}
+
+pub(super) fn document_runs(face: &super::AddedFont, line: &str, rtl: bool) -> Result<Vec<DocumentRun>, EditError> {
+    let primary = |s: &str| pdfcraft_fonts::source_shaping::shape(face.bytes(), s).map(DocumentRun::Primary).map_err(EditError::Invalid);
+    if !line.chars().any(pdfcraft_fonts::chinese_character) {
+        return Ok(vec![primary(line)?]);
+    }
+    let missing: std::collections::HashSet<_> = pdfcraft_fonts::embedding::character_advances(face.bytes(), line)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(c, w)| (w.is_none() && pdfcraft_fonts::chinese_character(c) && pdfcraft_fonts::chinese_has(c)).then_some(c))
+        .collect();
+    if missing.is_empty() {
+        return Ok(vec![primary(line)?]);
+    }
+    let info = ParagraphBidiInfo::new(line, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+    let (levels, visual) = info.visual_runs(0..line.len());
+    let mut result = Vec::new();
+    for run in visual {
+        let reversed = levels[run.start].is_rtl();
+        let text = &line[run];
+        let mut spans = Vec::new();
+        let mut start = 0;
+        let mut fallback = text.chars().next().is_some_and(|c| missing.contains(&c));
+        for (at, c) in text.char_indices() {
+            if missing.contains(&c) != fallback {
+                spans.push((fallback, &text[start..at]));
+                start = at;
+                fallback = !fallback;
+            }
+        }
+        spans.push((fallback, &text[start..]));
+        if reversed {
+            spans.reverse();
+        }
+        for (fallback, s) in spans {
+            result.push(if fallback {
+                DocumentRun::Chinese(pdfcraft_fonts::shape_chinese(s, reversed).map_err(|e| chinese_error(e, s))?)
+            } else {
+                primary(s)?
+            });
+        }
+    }
+    Ok(result)
+}
+
 /// The widest explicit line before wrapping, measured with the PDF writing fonts.
 pub fn text_width(t: &AddedText) -> f64 {
     if let Some(face) = &t.document_font {
@@ -467,9 +534,9 @@ pub fn text_width(t: &AddedText) -> f64 {
             .text
             .split('\n')
             .filter_map(|line| {
-                pdfcraft_fonts::source_shaping::shape(face.bytes(), line)
+                document_runs(face, line, unicode_bidi::get_base_direction(line) == unicode_bidi::Direction::Rtl)
                     .ok()
-                    .map(|r| r.advance * t.size + line.chars().count() as f64 * t.char_spacing)
+                    .map(|runs| runs.iter().map(DocumentRun::advance).sum::<f64>() * t.size + line.chars().count() as f64 * t.char_spacing)
             })
             .fold(0.0, f64::max);
     }

@@ -81,6 +81,17 @@ pub(crate) struct InstalledFonts {
     pub files: Vec<pdfcraft_engine::text_fonts::FontFile>,
     /// A catalogue of exactly those files, built once when the scan arrives.
     pub catalog: Arc<craft::font_catalog::Catalog>,
+    pub search: std::sync::OnceLock<crate::format_text_ui::font_menu::SearchIndex>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InstalledFonts {
+    pub(crate) fn new(files: Vec<pdfcraft_engine::text_fonts::FontFile>) -> Self {
+        let mut paths: Vec<_> = files.iter().map(|font| font.path.clone()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        Self { files, catalog: Arc::new(craft::font_catalog::Catalog::of_files(paths)), search: Default::default() }
+    }
 }
 
 /// The picker for `purpose`: PDFs, and for Create and Insert also what they convert.
@@ -721,8 +732,7 @@ impl PdfCraftApp {
     pub(crate) fn installed_document_fonts(&mut self, reload: bool) -> Option<&InstalledFonts> {
         use pdfcraft_engine::text_fonts;
         if let Some(done) = self.font_scan.try_recv() {
-            let catalog = Arc::new(craft::font_catalog::Catalog::of_files(done.result.iter().map(|f| f.path.clone()).collect()));
-            self.document_fonts = Some(InstalledFonts { files: done.result, catalog });
+            self.document_fonts = Some(InstalledFonts::new(done.result));
         }
         if reload {
             self.document_fonts = None;

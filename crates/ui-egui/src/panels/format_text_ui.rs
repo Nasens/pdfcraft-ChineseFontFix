@@ -10,6 +10,9 @@
 
 use std::ops::RangeInclusive;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod font_menu;
+
 use craft::behavior::EditEvent;
 #[cfg(not(target_arch = "wasm32"))]
 use craft::font_manager::picker::{HostFontGroup, HostFontRow};
@@ -80,7 +83,7 @@ impl FontPick {
 
 /// Which target a colour answer applies to, named when the swatch was clicked: the picker answers on a later
 /// pass, when the panel's own target value is gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Recolour {
     /// The open paragraph.
     Paragraph,
@@ -432,6 +435,16 @@ pub(crate) fn panel(
 ) {
     let shown = Section::fixed(tl!("Format text").to_string()).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
+        let recent = app.recent_font_families.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let scope = ui.scope_id().with((app.views.get(view).map(|v| v.id.0), target.recolour()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let scope = match &target {
+            Target::Paragraph(ed) => scope.with((ed.page, ed.block)),
+            Target::Draft(d) => scope.with((d.page, d.index, d.rect[0].to_bits(), d.rect[1].to_bits())),
+            _ => scope,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let installed = app.installed_document_fonts(false);
         show(
             ui,
@@ -439,7 +452,7 @@ pub(crate) fn panel(
             fmt,
             sources,
             #[cfg(not(target_arch = "wasm32"))]
-            installed,
+            (installed, &recent, scope),
         )
     });
     let Some(mut out) = shown.inner else { return };
@@ -458,7 +471,7 @@ fn show(
     target: &Target,
     fmt: Option<&SelectionFormatting>,
     sources: &[(String, String)],
-    #[cfg(not(target_arch = "wasm32"))] installed: Option<&crate::files::InstalledFonts>,
+    #[cfg(not(target_arch = "wasm32"))] menu: (Option<&crate::files::InstalledFonts>, &[String], egui::Id),
 ) -> FormatTextOutput {
     let v = values(target, fmt, sources);
     let unsupported = unsupported(target);
@@ -490,14 +503,34 @@ fn show(
     {
         static EMPTY: std::sync::LazyLock<std::sync::Arc<craft::font_catalog::Catalog>> =
             std::sync::LazyLock::new(|| std::sync::Arc::new(craft::font_catalog::Catalog::of_files(Vec::new())));
+        let (installed, recent, scope) = menu;
         let rows = font_groups(matches!(target, Target::Paragraph(_)).then_some(sources), installed.map(|i| i.files.as_slice()));
-        let groups: Vec<_> = rows.iter().map(|rows| HostFontGroup::new(None, rows)).collect();
         let catalog = installed.map_or(&*EMPTY, |i| &i.catalog);
+        static NO_FAMILIES: std::sync::LazyLock<font_menu::SearchIndex> = std::sync::LazyLock::new(Default::default);
+        let index =
+            installed.filter(|i| i.catalog.is_ready()).map_or(&*NO_FAMILIES, |i| i.search.get_or_init(|| font_menu::SearchIndex::from_installed(i)));
+        let shortcuts = font_menu::shortcuts(index, recent, &rows);
+        let mut groups: Vec<_> =
+            shortcuts.iter().filter(|(_, items)| !items.is_empty()).map(|(title, items)| HostFontGroup::new(title.clone(), items)).collect();
+        groups.extend(rows.iter().map(|rows| HostFontGroup::new(None, rows)));
         let source = FontPickerSource::new(catalog).host(&groups).current_host(v.font.as_ref().map(FontPick::key));
-        text.font_picker(source).show(ui)
+        let mut output = text.font_picker(source).show(ui);
+        font_menu::apply_search(ui, scope, index, &rows, &mut output.edits);
+        output
     }
     #[cfg(target_arch = "wasm32")]
     text.show(ui)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn note_font(app: &mut PdfCraftApp, family: &str) {
+    if app.recent_font_families.first().is_some_and(|first| first == family) {
+        return;
+    }
+    app.recent_font_families.retain(|f| f != family);
+    app.recent_font_families.insert(0, family.to_owned());
+    app.recent_font_families.truncate(10);
+    app.save_settings();
 }
 
 /// What a step of one change leaves for the caller, beyond the look and spacing it changed in place.
@@ -623,9 +656,21 @@ fn committed(edits: &[EditEvent<FormatTextChange>]) -> Vec<&FormatTextChange> {
 /// (`apply_line_format`, `restyle_draft` or an `UpdateContent`), made only when something changed.
 /// Only this pass's own edits are applied, so a second pass in a frame applies nothing again.
 pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, target: Target, edits: &[EditEvent<FormatTextChange>]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let normalized: Vec<_> = edits.iter().cloned().map(|event| event.map(font_menu::choice)).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let edits = &normalized;
     let changes = committed(edits);
     if changes.is_empty() {
         return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    for change in &changes {
+        if let FormatTextChange::HostFont(key) = change
+            && let Some(FontPick::Family(family)) = FontPick::from_key(key)
+        {
+            note_font(app, family.label());
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     let added = match &target {
@@ -725,6 +770,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
             && let Some(installed) = app.installed_document_fonts(false)
         {
             if let Some(file) = pick_installed(installed, name, style).cloned() {
+                note_font(app, name);
                 app.use_paths(ctx, crate::files::FilePurpose::AddedTextFont { target, index: file.index }, &[file.path]);
             } else if !STANDARD.into_iter().chain([FontFamily::WenKai]).any(|f| f.label() == name) {
                 app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", name)]);
@@ -810,6 +856,7 @@ fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEdit
     if let Some(family) = family {
         let selected = app.installed_document_fonts(false).and_then(|i| pick_installed(i, &family, style.as_deref())).cloned();
         if let Some(font) = selected {
+            note_font(app, &family);
             app.use_paths(ctx, crate::files::FilePurpose::TextFont { page: ed.page, index: font.index }, &[font.path]);
         } else {
             app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", &family)]);
@@ -890,6 +937,7 @@ mod tests {
         let face = pdfcraft_engine::AddedFont::from_bytes(std::fs::read(&path).unwrap()).unwrap();
         let mut app = app_with_text();
         app.document_fonts = Some(crate::files::InstalledFonts {
+            search: Default::default(),
             files: vec![pdfcraft_engine::text_fonts::FontFile {
                 family: face.family().into(),
                 face: face.name().into(),
@@ -910,7 +958,13 @@ mod tests {
         apply(&ctx, &mut app, 0, selected, &pick);
         assert_eq!(item(&app).document_font.as_ref(), Some(&face));
         let draft = open_draft(&mut app);
-        apply(&ctx, &mut app, 0, Target::Draft(Box::new(draft.clone())), &[set(FormatTextChange::HostFont(FontPick::Family(FontFamily::Times).key()))]);
+        apply(
+            &ctx,
+            &mut app,
+            0,
+            Target::Draft(Box::new(draft.clone())),
+            &[set(FormatTextChange::HostFont(FontPick::Family(FontFamily::Times).key()))],
+        );
         assert!(item(&app).document_font.is_none());
         let draft = app.views[0].session.content.draft.clone().unwrap();
         apply(&ctx, &mut app, 0, Target::Draft(Box::new(draft)), &pick);

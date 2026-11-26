@@ -283,7 +283,7 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
     {
         let program = (|| {
             let fonts = res.get(b"Font")?.as_dict()?;
-            let font = doc.dict(fonts.iter().next()?.1)?;
+            let font = doc.dict(fonts.iter().find(|(key, _)| key.starts_with(b"PCArFace"))?.1)?;
             let cid = doc.dict(doc.resolve(font.get(b"DescendantFonts")?).as_array()?.first()?)?;
             let desc = doc.dict(cid.get(b"FontDescriptor")?)?;
             desc.get(b"FontFile2").or_else(|| desc.get(b"FontFile3")).cloned()
