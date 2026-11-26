@@ -25,11 +25,11 @@ pub enum AddedFontTarget {
 pub enum FilePurpose {
     TextFont {
         page: usize,
-        index: u32,
+        index: Option<u32>,
     },
     AddedTextFont {
         target: AddedFontTarget,
-        index: u32,
+        index: Option<u32>,
     },
     Combine,
     InsertPages,
@@ -373,8 +373,12 @@ impl PdfCraftApp {
     pub fn use_files(&mut self, ctx: &egui::Context, purpose: FilePurpose, files: Vec<(String, Vec<u8>)>) {
         match purpose {
             FilePurpose::TextFont { index, .. } | FilePurpose::AddedTextFont { index, .. } => {
-                let Some((_, bytes)) = files.into_iter().next() else { return };
-                let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index) {
+                let Some((name, bytes)) = files.into_iter().next() else { return };
+                if index.is_none() && pdfcraft_fonts::collection::face_count(&bytes) > 1 {
+                    self.choose_collection_face(ctx, purpose, name, bytes);
+                    return;
+                }
+                let bytes = match pdfcraft_fonts::collection::standalone(&bytes, index.unwrap_or(0)) {
                     Ok(std::borrow::Cow::Borrowed(_)) => bytes,
                     Ok(std::borrow::Cow::Owned(font)) => font,
                     Err(e) => {

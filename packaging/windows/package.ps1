@@ -79,7 +79,7 @@ if (-not $SkipBuild) {
   # Optimize the installer binaries for size while retaining the full desktop and CLI feature sets.
   $previousOptLevel = $env:CARGO_PROFILE_RELEASE_OPT_LEVEL
   try {
-    $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 'z'
+    if (-not $previousOptLevel) { $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 'z' }
     Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
   } finally {
     $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = $previousOptLevel

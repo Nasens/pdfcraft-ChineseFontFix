@@ -1555,6 +1555,37 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn font_collection_load_can_cancel_or_select_the_second_face() {
+        use crate::files::{AddedFontTarget, FilePurpose};
+        use craft::ui::dialog::dialog_id;
+        let Some(dir) = std::env::var_os("WINDIR") else { return };
+        let Ok(bytes) = std::fs::read(std::path::PathBuf::from(dir).join("Fonts/simsun.ttc")) else { return };
+        let (mut app, editor) = preview_app();
+        let ctx = egui::Context::default();
+        app.views[0].session.line_editor = Some(editor);
+        let dialog = dialog_id("document-font-collection");
+        let add = FilePurpose::AddedTextFont { target: AddedFontTarget::Armed, index: None };
+        let open = |app: &mut crate::PdfCraftApp, target| {
+            app.use_files(&ctx, target, vec![("fonts.ttc".into(), bytes.clone())]);
+            assert!(app.font_collection.is_some());
+        };
+        open(&mut app, add);
+        assert!(app.dialogs.cancel_by_id(&ctx, dialog));
+        app.font_collection_pass(&ctx);
+        assert!(app.text_style.document_font.is_none());
+        for target in [add, FilePurpose::TextFont { page: 0, index: None }] {
+            open(&mut app, target);
+            app.dialogs.set_json_field(&ctx, dialog, "face", serde_json::json!("1")).unwrap();
+            assert!(app.dialogs.confirm_by_id(&ctx, dialog));
+            app.font_collection_pass(&ctx);
+            assert!(app.font_collection.is_none());
+        }
+        assert_eq!(app.text_style.document_font.as_ref().unwrap().name(), "NSimSun");
+        assert!(app.session.get(app.views[0].id).unwrap().text_lines(0).iter().all(|l| l.base_font == "NSimSun"));
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn font_picker_finds_installed_chinese_names_in_both_editors() {
         use crate::format_text_ui::{Target, panel};
         use craft::ui::testing::{Fixture, Room};
@@ -1700,7 +1731,7 @@ mod tests {
         let inter = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf").to_vec();
         app.use_files(
             &egui::Context::default(),
-            crate::files::FilePurpose::TextFont { page: 0, index: 0 },
+            crate::files::FilePurpose::TextFont { page: 0, index: Some(0) },
             vec![("Inter-Regular.ttf".into(), inter)],
         );
         let doc = app.session.get(app.views[0].id).unwrap();

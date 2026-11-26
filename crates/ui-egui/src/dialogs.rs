@@ -9,6 +9,7 @@ pub mod bookmark_styles_ui;
 pub(super) mod comment_props;
 pub(super) mod convert_colours_ui;
 pub(crate) mod duplicate_field;
+pub(crate) mod font_collection;
 pub(super) mod hairlines_ui;
 pub(crate) mod host;
 pub(super) mod marks_ui;

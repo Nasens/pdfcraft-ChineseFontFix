@@ -381,7 +381,7 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
 
 /// The rows the font picker lists above the installed families, as groups of rows: for a paragraph
 /// (`sources` given) `Keep source fonts` and the page's fonts, then the standard three, then
-/// `Load font…`, `Reload` and what the installed-font scan found. Added text also offers WenKai when the bundled face is available. The caller borrows each group's rows into a `HostFontGroup`.
+/// `Load font…`, `Reload` and what the installed-font scan found. Both editors offer WenKai when the packaged face is available. The caller borrows each group's rows into a `HostFontGroup`.
 #[cfg(not(target_arch = "wasm32"))]
 fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraft_engine::text_fonts::FontFile]>) -> Vec<Vec<HostFontRow>> {
     let mut groups = Vec::new();
@@ -392,7 +392,7 @@ fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraf
         }
         groups.push(page);
     }
-    let wenkai = (sources.is_none() && pdfcraft_fonts::ShapedScript::Chinese.font().is_some()).then_some(FontFamily::WenKai);
+    let wenkai = pdfcraft_fonts::ShapedScript::Chinese.font().is_some().then_some(FontFamily::WenKai);
     groups.push(STANDARD.into_iter().chain(wenkai).map(|f| HostFontRow::face(FontPick::Family(f).key(), f.label(), None)).collect());
     {
         let mut more = vec![
@@ -464,7 +464,7 @@ fn show(
     let v = values(target, fmt, sources);
     let unsupported = unsupported(target);
     let mut families: Vec<String> = STANDARD.iter().map(|f| f.label().to_string()).collect();
-    if !matches!(target, Target::Paragraph(_)) && pdfcraft_fonts::ShapedScript::Chinese.font().is_some() {
+    if pdfcraft_fonts::ShapedScript::Chinese.font().is_some() {
         families.push(FontFamily::WenKai.label().to_string());
     }
     let sizes: Vec<f32> = SIZES.iter().map(|v| *v as f32).collect();
@@ -778,7 +778,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
         for event in &changes {
             match event {
                 FormatTextChange::HostFont(key) if key == "load" => {
-                    app.pick_files(crate::files::FilePurpose::AddedTextFont { target, index: 0 }, false);
+                    app.pick_files(crate::files::FilePurpose::AddedTextFont { target, index: None }, false);
                 }
                 FormatTextChange::HostFont(key) if key == "reload" => {
                     app.installed_document_fonts(true);
@@ -793,7 +793,7 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
         {
             if let Some(file) = pick_installed(installed, name, style).cloned() {
                 note_font(app, name);
-                app.use_paths(ctx, crate::files::FilePurpose::AddedTextFont { target, index: file.index }, &[file.path]);
+                app.use_paths(ctx, crate::files::FilePurpose::AddedTextFont { target, index: Some(file.index) }, &[file.path]);
             } else if !STANDARD.into_iter().chain([FontFamily::WenKai]).any(|f| f.label() == name) {
                 app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", name)]);
             }
@@ -859,11 +859,20 @@ fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEdit
                     ed.font_resource = Some(resource);
                     changed = true;
                 }
+                FontPick::Family(FontFamily::WenKai) => {
+                    if let Some(face) = pdfcraft_fonts::ShapedScript::Chinese.font() {
+                        let edit = pdfcraft_engine::Edit::RegisterTextFont { page: ed.page, bytes: std::sync::Arc::new(face.bytes.to_vec()) };
+                        if let Some(name) = app.apply_edit_reporting(ctx, edit).and_then(|r| r.font_resource) {
+                            ed.font_resource = Some(name);
+                            changed = true;
+                        }
+                    }
+                }
                 FontPick::Family(f) => {
                     ed.choose_family(f);
                     changed = true;
                 }
-                FontPick::Load => app.pick_files(crate::files::FilePurpose::TextFont { page: ed.page, index: 0 }, false),
+                FontPick::Load => app.pick_files(crate::files::FilePurpose::TextFont { page: ed.page, index: None }, false),
                 FontPick::Reload => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let _ = app.installed_document_fonts(true);
@@ -879,7 +888,7 @@ fn apply_paragraph(ctx: &egui::Context, app: &mut PdfCraftApp, ed: &mut LineEdit
         let selected = app.installed_document_fonts(false).and_then(|i| pick_installed(i, &family, style.as_deref())).cloned();
         if let Some(font) = selected {
             note_font(app, &family);
-            app.use_paths(ctx, crate::files::FilePurpose::TextFont { page: ed.page, index: font.index }, &[font.path]);
+            app.use_paths(ctx, crate::files::FilePurpose::TextFont { page: ed.page, index: Some(font.index) }, &[font.path]);
         } else {
             app.notify_fmt("The selected face of {family} cannot be embedded.", &[("family", &family)]);
         }

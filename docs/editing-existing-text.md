@@ -57,13 +57,13 @@ these work in every build, the web one included. Choosing another face
 is explicit. When a selected page resource lacks a Han character or full-width punctuation,
 the editor can complete the same face or use the Chinese fallback. Windows first reads the same private LXGW WenKai Lite file as the interface. Other native builds can include LXGW WenKai Lite.
 **Load font…** and the installed-font picker accept files up to 32 MiB, including the first 32
-faces of TTC/OTC collections. Loading a collection by file uses its first face. Select a
+faces of TTC/OTC collections. Loading a collection opens a choice of embeddable faces. Select a
 specific installed face in the font picker or pass its zero-based `face_index` to
 `text_font_import`. Discovery accepts up to 512 MiB of eligible files per scan, counting a
 collection once. A local font can declare installable or editable embedding in its OpenType
 OS/2 table, or carry a
 recognized open-licence declaration. Restricted, preview/print-only and bitmap-only
-embedding, variable fonts and excluded families remain unsupported. System
+embedding and variable fonts remain unsupported. System
 interface fallback fonts are never automatically written into documents.
 
 The full selected program, glyph mappings, widths and Unicode text are embedded in the PDF.

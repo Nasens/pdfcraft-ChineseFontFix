@@ -686,6 +686,7 @@ pub struct PdfCraftApp {
     /// The Update dialogs' preview page without the marks they replace.
     pub(crate) marks_preview: Option<marks_ui::MarksPreview>,
     /// An attachment's Edit description dialog, and what it was opened for.
+    pub(crate) font_collection: Option<dialogs::font_collection::PendingFont>,
     pub(crate) attachment_description: Option<(craft::ui::dialog::DialogId, dialogs::attachment_description::AttachmentOpen)>,
     /// Export dialog settings.
     pub export_draft: export_ui::ExportDraft,
