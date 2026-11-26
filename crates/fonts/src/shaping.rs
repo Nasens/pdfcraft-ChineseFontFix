@@ -83,7 +83,12 @@ fn face(script: ShapedScript) -> Option<&'static (FontRef<'static>, ShaperData)>
     };
     cache
         .get_or_init(|| {
-            let font = FontRef::new(script.font()?.bytes).ok()?;
+            let bytes = if script == ShapedScript::Chinese {
+                crate::system_chinese().map(|f| f.bytes.as_ref()).or_else(|| script.font().map(|f| f.bytes))?
+            } else {
+                script.font()?.bytes
+            };
+            let font = FontRef::new(bytes).ok()?;
             let data = ShaperData::new(&font);
             Some((font, data))
         })

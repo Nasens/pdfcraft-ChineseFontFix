@@ -129,9 +129,9 @@ New-Item -ItemType Directory -Force -Path $Docs | Out-Null
 $HasCraftFontLicences = 0
 if ($env:CRAFT_FONTS_DIR) {
   . (Join-Path $PSScriptRoot 'font-notices.ps1')
-  # Validate both native manifests before copying anything. One family's notice cannot
+  # Validate the Windows font manifest before copying anything. One family's notice cannot
   # stand in for another's; retain complete files, including copyright and reserved names.
-  $fontNotices = @(Get-CraftFontNotices $env:CRAFT_FONTS_DIR (Test-Path Env:CRAFT_FONTS_REQUIRED))
+  $fontNotices = @(Get-CraftFontNotices $env:CRAFT_FONTS_DIR)
   foreach ($ofl in $fontNotices) {
     Copy-Item -LiteralPath $ofl.FullName -Destination (Join-Path $Docs "OFL-$($ofl.Directory.Name).txt")
     $HasCraftFontLicences = 1

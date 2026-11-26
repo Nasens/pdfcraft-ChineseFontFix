@@ -55,8 +55,7 @@ they can draw all of it, and the bundled Inter face (`assets/fonts`) for the Lat
 Cyrillic letters they lack (Uzbek `қизил`, Kazakh `әже`): that face needs no build input, so
 these work in every build, the web one included. Choosing another face
 is explicit. When a selected page resource lacks a Han character or full-width punctuation,
-the editor can complete the same face or use a bundled outline for that character. Native
-builds with the Simplified Chinese craft-fonts manifest include LXGW WenKai Lite for this.
+the editor can complete the same face or use the Chinese fallback. Windows reads Microsoft YaHei from the local system. Other native builds can include LXGW WenKai Lite.
 **Load font…** and the installed-font picker accept files up to 32 MiB, including the first 32
 faces of TTC/OTC collections. Loading a collection by file uses its first face. Select a
 specific installed face in the font picker or pass its zero-based `face_index` to
@@ -227,8 +226,11 @@ same way. What is still missing is an identity that survives save and reopen (de
 
 ## Adding Chinese text
 
-Choose **Edit PDF → Add Text** and type directly. In desktop builds with LXGW WenKai Lite, the app uses it automatically for supported Han characters and Chinese punctuation. The standard family still controls the Latin text. Select **LXGW WenKai Lite** to use the regular face for both. Each PDF contains the glyphs it uses, so recipients can read the added text without installing the font.
+Choose **Edit PDF → Add Text** and type directly. On Windows, the selected font draws every character it supports. Missing Han characters and Chinese punctuation use the installed Microsoft YaHei Regular face if its permissions allow editable document embedding. For example, choosing Inter for `ABC居住123` keeps the Latin letters and digits in Inter. If Microsoft YaHei is unavailable, select or load another embeddable Chinese font. The Windows package carries neither Microsoft YaHei nor LXGW WenKai Lite. Other native builds that include LXGW WenKai Lite use it for Chinese fallback.
 
-The desktop font picker also lists installed document fonts and their styles. Select a face before typing, while editing a box, or after selecting an existing added text box. **Load font…** opens a local font file, and **Reload** refreshes the installed list. These choices use the same embedding-permission checks as editing existing text. The whole selected font program travels with the PDF so its text remains editable on another machine. The selected face draws every character it covers. When it lacks a Han character or Chinese punctuation, the bundled LXGW WenKai Lite face supplies that glyph. For example, with Inter selected, `ABC居住123` keeps Inter for the letters and numbers. If both fonts lack a character, the editor identifies it before saving.
+The Windows writer embeds the TrueType program in the PDF, so a recipient can view the text without installing the font. This can increase the PDF size. Font embedding in editable documents is governed by the font's embedding permissions. [Microsoft’s font redistribution FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)
+
+
+The desktop font picker also lists installed document fonts and their styles. Select a face before typing, while editing a box, or after selecting an existing added text box. **Load font…** opens a local font file, and **Reload** refreshes the installed list. These choices use the same embedding-permission checks as editing existing text. The whole selected font program travels with the PDF so its text remains editable on another machine. If both fonts lack a character, the editor identifies it before saving.
 
 In both desktop font menus, type a name directly or choose **Search** to find a family by its native or English name. Fonts with localized names display in the interface language. **Pinned** lists available common families, and **Recent** lists the last ten families you chose.

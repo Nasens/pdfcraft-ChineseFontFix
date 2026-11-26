@@ -222,8 +222,8 @@ pub(super) fn uses_chinese(t: &AddedText, c: char) -> bool {
 
 pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
     EditError::Invalid(match e {
-        GlyphError::NoFont => "Chinese text needs the bundled LXGW WenKai Lite font".into(),
-        GlyphError::Missing => format!("LXGW WenKai Lite cannot display {text:?}"),
+        GlyphError::NoFont => "No eligible Chinese document font is available. Load a Chinese font in the font menu.".into(),
+        GlyphError::Missing => format!("The Chinese fallback font cannot display {text:?}"),
         GlyphError::TooComplex => format!("the glyphs for {text:?} are too complex"),
     })
 }

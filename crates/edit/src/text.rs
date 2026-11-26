@@ -11,6 +11,15 @@
 //! (WinAnsi), run by run, and the result says the font was substituted.
 //! Reflowing a paragraph to a new width is not done here (see `edit.text-reflow`).
 
+/// Kana and a Japanese document-language tag disambiguate shared Han characters.
+fn japanese_text(doc: &pdfcraft_cos::Document, text: &str) -> bool {
+    text.chars().any(|c| matches!(u32::from(c),0x3040..=0x30ff | 0xff66..=0xff9f))
+        || doc
+            .root()
+            .and_then(|r| doc.get(r).as_dict().and_then(|d| d.get(b"Lang")).and_then(|o| doc.resolve(o).as_string().map(|s| s.to_text())))
+            .is_some_and(|lang| lang.split('-').next().is_some_and(|l| l.eq_ignore_ascii_case("ja")))
+}
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 

@@ -2047,6 +2047,19 @@ fn japanese_line_fallback_uses_real_source_family_and_weight() {
 }
 
 #[test]
+fn standard_family_keeps_the_latin_runs_when_editing_a_chinese_paragraph() {
+    if !pdfcraft_fonts::chinese_has('居') {
+        return;
+    }
+    let mut doc = styled_text_page("Helvetica");
+    let style = text::BlockStyle { family: Some((added::Family::Times, false, false)), ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some("ABC居住123"), &style).unwrap();
+    let lines = text::text_lines(&reopen(&doc), 0).unwrap();
+    assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<String>(), "ABC居住123");
+    assert!(lines.iter().any(|l| l.text.contains("ABC") && l.base_font == "Times-Roman"));
+}
+
+#[test]
 fn japanese_paragraph_fallback_honors_requested_family_and_weight() {
     if without_craft_fonts("japanese_paragraph_fallback_honors_requested_family_and_weight") {
         return;
@@ -2055,6 +2068,9 @@ fn japanese_paragraph_fallback_honors_requested_family_and_weight() {
     let mut regular = styled_text_page("Helvetica");
     let mut bold = styled_text_page("Helvetica");
     let mut serif = styled_text_page("Helvetica");
+    for doc in [&mut regular, &mut bold, &mut serif] {
+        doc.update_dict(doc.root().unwrap(), |d| d.set(b"Lang".to_vec(), pdfcraft_cos::PdfString::text("ja"))).unwrap();
+    }
     text::replace_block(&mut regular, 0, 0, replacement).unwrap();
     text::rewrite_block(
         &mut bold,
@@ -2636,6 +2652,7 @@ fn styled_fallback_batches_keep_face_choices_and_range_styles() {
         return;
     }
     let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Original) Tj ET");
+    doc.update_dict(doc.root().unwrap(), |d| d.set(b"Lang".to_vec(), pdfcraft_cos::PdfString::text("ja"))).unwrap();
     let range = |range, family, bold| text::RangeStyle {
         range,
         family: Some((family, bold, false)),
@@ -15676,13 +15693,17 @@ fn thai_paragraphs_break_the_row_on_unicode_row_breaks() {
 }
 
 #[test]
-fn added_chinese_uses_wenkai_and_remains_editable_after_reopening() {
+fn added_chinese_uses_the_available_face_and_remains_editable_after_reopening() {
     use crate::added::{Family, first_undrawable, lines};
     for family in [Family::Helvetica, Family::Times, Family::Courier, Family::WenKai] {
         let mut doc = fixture();
         let mut text =
             AddedText { rect: [30.0, 400.0, 70.0, 500.0], text: "阿萨大大，中文。".into(), size: 14.0, family, ..AddedText::default() };
-        if pdfcraft_fonts::ShapedScript::Chinese.font().is_none() {
+        if family == Family::WenKai && pdfcraft_fonts::ShapedScript::Chinese.font().is_none() {
+            assert!(add_content(&mut doc, 0, &Content::Text(text)).is_err());
+            continue;
+        }
+        if !pdfcraft_fonts::chinese_has('阿') {
             assert_eq!(first_undrawable(&text), Some('阿'));
             assert!(add_content(&mut doc, 0, &Content::Text(text)).is_err());
             continue;

@@ -2,7 +2,7 @@
 //! The recipe is craft-fonts' `docs/integration.md`; unset, `CRAFT_FONTS` is empty. It only reads
 //! the local checkout (no network). On wasm32 it embeds only the UI faces (BIZ UDPGothic Regular
 //! and any `Arab`, `Telu`, `Hebr`, `Thai` or `Deva` face), to keep the web build within hosting
-//! limits (Cloudflare Pages: 25 MiB per file). Native builds also read the optional
+//! limits (Cloudflare Pages: 25 MiB per file). Non-Windows native builds also read the optional
 //! `fonts/simplified-chinese-manifest.txt` (LXGW WenKai Lite); it is never embedded on wasm.
 //! `CRAFT_FONTS_REQUIRED` makes both the checkout and that native manifest required.
 
@@ -41,7 +41,7 @@ fn main() {
 fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> {
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
     let mut out = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
-    if !wasm {
+    if !wasm && std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         let chinese = dir.join("fonts/simplified-chinese-manifest.txt");
         println!("cargo::rerun-if-changed={}", chinese.display());
         match chinese.try_exists() {

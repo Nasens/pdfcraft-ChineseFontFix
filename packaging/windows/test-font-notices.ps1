@@ -16,6 +16,7 @@ try {
   $chinese = 'Chinese | Regular | fonts/chinese/face.ttf | Hans | OFL-1.1 | fonts/chinese/OFL.txt'
   Set-Content (Join-Path $fixture 'fonts/manifest.txt') @('# comment', $core, $core)
   Set-Content (Join-Path $fixture 'fonts/simplified-chinese-manifest.txt') $chinese
+  if (@(Get-CraftFontNotices $fixture).Count -ne 1) { throw 'Windows should only stage the core manifest' }
   if (@(Get-CraftFontNotices $fixture $true).Count -ne 2) { throw 'Expected both unique family notices' }
   Set-Content (Join-Path $fixture 'fonts/simplified-chinese-manifest.txt') ($chinese.Replace('fonts/chinese/OFL.txt', 'fonts/core/OFL.txt'))
   Assert-Rejected { Get-CraftFontNotices $fixture $true } 'another family cannot supply this notice'
@@ -34,7 +35,7 @@ try {
   Assert-CraftFontNoticeNames @('OFL-core.txt', 'OFL-chinese.txt') @('SHORT.TXT|OFL-core.txt', 'OFL-chinese.txt')
   Assert-Rejected { Assert-CraftFontNoticeNames @('OFL-core.txt', 'OFL-chinese.txt') @('OFL-core.txt') } 'MSI lost one staged notice'
   if ($CraftFontsRoot) {
-    $actual = @(Get-CraftFontNotices $CraftFontsRoot $true)
+    $actual = @(Get-CraftFontNotices $CraftFontsRoot)
     Write-Output "Verified $($actual.Count) notices from the actual native manifests"
   }
   Write-Output 'Font notice regression checks passed'

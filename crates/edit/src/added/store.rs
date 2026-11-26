@@ -191,7 +191,9 @@ fn validate(c: &Content) -> Result<(), EditError> {
         Content::Text(t) => {
             if t.family == Family::WenKai {
                 if pdfcraft_fonts::ShapedScript::Chinese.font().is_none() {
-                    return Err(super::layout::chinese_error(GlyphError::NoFont, &t.text));
+                    return Err(EditError::Invalid(
+                        "LXGW WenKai Lite is unavailable. Select another family or load a local copy of the font.".into(),
+                    ));
                 }
                 if t.bold || t.italic {
                     return Err(EditError::Invalid("LXGW WenKai Lite is available in Regular only".into()));

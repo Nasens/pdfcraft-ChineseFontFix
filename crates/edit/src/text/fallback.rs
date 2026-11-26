@@ -241,6 +241,7 @@ pub(crate) struct Type3Fallback {
     pub(super) widths: Vec<(char, f64)>,
     /// Where each character is shown: the index of its font in `names`, and its code there.
     pub(crate) codes: HashMap<char, (usize, u8)>,
+    pub(super) embedded: Option<Metrics>,
 }
 
 /// One glyph of a generated font: its code there, its character, its glyph procedure and advance.
@@ -412,11 +413,33 @@ pub(super) fn type3_font(
     doc: &mut Document,
     fonts_res: &mut Dict,
     text: &str,
-    family: crate::added::Family,
-    bold: bool,
+    style: (crate::added::Family, bool),
+    prefer_chinese: bool,
     max_glyphs: usize,
 ) -> Result<Type3Fallback, EditError> {
-    let (faces, hebrew) = type3_faces(text, family, bold)?;
+    let (mut faces, hebrew) = type3_faces(text, style.0, style.1)?;
+    let missing_han = !hebrew
+        && !crate::text::japanese_text(doc, text)
+        && text.chars().all(pdfcraft_fonts::chinese_character)
+        && text.chars().any(|c| !faces.iter().any(|f| pdfcraft_fonts::face_has(f.bytes, c)));
+    if (prefer_chinese || missing_han)
+        && let Some(face) = pdfcraft_fonts::system_chinese()
+    {
+        let name = pdfcraft_fonts::embedding::embed(doc, fonts_res, &face.bytes, &face.name).map_err(EditError::Invalid)?;
+        let font =
+            fonts_res.get(name.as_bytes()).and_then(|f| doc.dict(f)).ok_or_else(|| EditError::Invalid("missing Chinese document font".into()))?;
+        let metrics = Metrics::from_dict(doc, &font);
+        let mut widths = Vec::new();
+        for ch in text.chars().collect::<std::collections::BTreeSet<_>>() {
+            let width = source_character_advance(&metrics, ch, 1., 0.)
+                .ok_or_else(|| EditError::Invalid(format!("Microsoft YaHei has no glyph for U+{:04X}", u32::from(ch))))?;
+            widths.push((ch, width));
+        }
+        return Ok(Type3Fallback { family: "Microsoft YaHei", names: vec![name], widths, codes: HashMap::new(), embedded: Some(metrics) });
+    }
+    if prefer_chinese && let Some(face) = pdfcraft_fonts::ShapedScript::Chinese.font() {
+        faces.insert(0, face);
+    }
     // Each unique character once, in order of first appearance.
     let mut chars = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -493,7 +516,7 @@ pub(crate) fn write_type3_glyphs(
         }
         names.push(add_type3_font(doc, fonts_res, face, hebrew, group));
     }
-    Type3Fallback { family: face.family, names, widths, codes }
+    Type3Fallback { family: face.family, names, widths, codes, embedded: None }
 }
 
 /// Adds one generated font whose codes 1 to `glyphs.len()` show `glyphs`, and returns its resource
@@ -649,6 +672,9 @@ pub(crate) fn type3_font_dict(doc: &mut Document, glyphs: &[(char, Vec<u8>, f64)
 /// a font is switched only where the text moves to another font. A variation selector forms its
 /// own run, drawn at character spacing zero (see [`Type3Run`]). `None` if a character has no code.
 pub(super) fn type3_encode(fallback: &Type3Fallback, text: &str) -> Option<Vec<Type3Run>> {
+    if let Some(metrics) = &fallback.embedded {
+        return Some(vec![Type3Run { name: fallback.names.first()?.clone(), bytes: metrics.encode(text)?, spacing: None }]);
+    }
     let mut runs: Vec<(usize, Vec<u8>, Option<f64>)> = Vec::new();
     for ch in text.chars() {
         let (font, code) = *fallback.codes.get(&ch)?;
@@ -832,6 +858,7 @@ mod tests {
         assert!(is_variation_selector('\u{FE0F}'));
         assert!(!is_variation_selector('\u{27A1}'));
         let fallback = Type3Fallback {
+            embedded: None,
             family: "Inter",
             names: vec!["PCLat".into()],
             widths: vec![('1', 0.556), ('\u{FE0F}', 0.0)],

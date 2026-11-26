@@ -17,6 +17,8 @@ pub mod pdf;
 pub mod plan;
 mod script;
 pub mod shaped_text;
+mod system_chinese;
+pub use system_chinese::{SystemChinese, system_chinese};
 mod shaping;
 pub mod source_shaping;
 pub use craft::{

@@ -179,6 +179,7 @@ impl CharacterPreparation<'_> {
         let mut chars = Vec::new();
         let mut substituted = None;
         let mut fallback = FallbackBuilder::new(max_glyphs);
+        let japanese = crate::text::japanese_text(doc, draft);
         let mut resolver = FontResolver { doc, fonts, metrics, full_faces: HashMap::new(), programs: HashMap::new() };
         for (range, index) in spans {
             let source = lines.get(index).unwrap_or(first);
@@ -186,6 +187,7 @@ impl CharacterPreparation<'_> {
             // Keep the exact source face. A different Thai face requires an explicit choice.
             // Interface fallback fonts never enter a PDF.
             let selected_resource = overrides.get(&index).and_then(|r| r.resource.as_deref()).or(style.resource.as_deref());
+            let explicit_font = selected_resource.is_some() || style.family.is_some() || overrides.get(&index).is_some_and(|r| r.family.is_some());
             let use_thai_outlines = if selected_resource == Some(thai_choice.as_str()) {
                 let face = pdfcraft_fonts::document_thai_font().ok_or_else(|| {
                     EditError::Invalid(format!(
@@ -273,15 +275,26 @@ impl CharacterPreparation<'_> {
                     continue;
                 }
                 let text = ch.to_string();
-                let requested = overrides.get(&index).and_then(|range| range.resource.as_deref()).or(style.resource.as_deref());
+                let requested = selected_resource;
                 let name = if let Some(name) = outline_name.as_ref().or(program_name.as_ref()) {
                     name.clone()
                 } else if let Some(name) = &existing_thai {
                     name.clone()
                 } else if let Some(name) = resolver.encodable_font(source, &text, requested)? {
                     name
+                } else if !japanese
+                    && pdfcraft_fonts::chinese_character(ch)
+                    && pdfcraft_fonts::chinese_has(ch)
+                    && (explicit_font
+                        || !pdfcraft_fonts::document_japanese_fonts_for_style(false, source.bold)
+                            .iter()
+                            .any(|f| pdfcraft_fonts::face_has(f.bytes, ch)))
+                    && let Some(face) = pdfcraft_fonts::system_chinese()
+                {
+                    substituted = Some("Microsoft YaHei".into());
+                    resolver.embed_face(face.name.clone(), &face.bytes, &face.name, "the Chinese document font could not be loaded")?
                 } else if needs_type3(&text) {
-                    fallback.prepare(source, ch, &text, chars.len(), requested.is_some())?
+                    fallback.prepare(source, ch, &text, chars.len(), !japanese && explicit_font)?
                 } else {
                     let name = resolver.substitute_font(source);
                     substituted = Some(source_family(&source.base_font).base_font(source.bold, source.italic).to_owned());

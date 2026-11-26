@@ -86,7 +86,7 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
         None => {
             let fallback_shown = crate::bidi::to_visual(&text);
             if needs_type3(&text) {
-                let fallback = type3_font(doc, &mut fonts_res, &text, source_family(&target.base_font), target.bold, max_glyphs)?;
+                let fallback = type3_font(doc, &mut fonts_res, &text, (source_family(&target.base_font), target.bold), false, max_glyphs)?;
                 let runs = type3_encode(&fallback, &fallback_shown)
                     .ok_or_else(|| EditError::Invalid(format!("\"{text}\" can't be shown by the {} fallback", fallback.family)))?;
                 let size = font_size_before(&ops, first).unwrap_or(target.size);
@@ -600,7 +600,7 @@ fn choose_font(inputs: &FontInputs<'_>, fonts_res: &mut Dict) -> Result<FontChoi
         });
     }
     if let Some(fallback) = inputs.type3.cloned() {
-        let substituted = Some(format!("{} Type3", fallback.family));
+        let substituted = Some(if fallback.embedded.is_some() { fallback.family.into() } else { format!("{} Type3", fallback.family) });
         let first = fallback.names.first().cloned().ok_or_else(no_japanese_font)?;
         return Ok(FontChoice { show_font: first, encode: Box::new(move |s: &str| type3_encode(&fallback, s)), substituted });
     }
@@ -611,6 +611,17 @@ fn choose_font(inputs: &FontInputs<'_>, fonts_res: &mut Dict) -> Result<FontChoi
     if flat.chars().zip(back.chars()).any(|(a, c)| c == '?' && a != '?') {
         return Err(EditError::Invalid(format!("\"{flat}\" has characters neither {} nor {base} can show", inputs.source_base_font)));
     }
+    let name = standard_resource(fonts_res, base);
+    let substituted = (!inputs.family_requested).then(|| base.to_string());
+    let shown = name.clone();
+    Ok(FontChoice {
+        show_font: name,
+        encode: Box::new(move |s: &str| Some(vec![Type3Run { name: shown.clone(), bytes: pdfcraft_fonts::win_ansi(s), spacing: None }])),
+        substituted,
+    })
+}
+
+fn standard_resource(fonts_res: &mut Dict, base: &str) -> String {
     let mut f = Dict::new();
     f.set(b"Type".to_vec(), Object::name("Font"));
     f.set(b"Subtype".to_vec(), Object::name("Type1"));
@@ -620,13 +631,7 @@ fn choose_font(inputs: &FontInputs<'_>, fonts_res: &mut Dict) -> Result<FontChoi
     // stand-in would repoint the paragraphs set in an earlier one at this face (#4280).
     let name = format!("PCEd{}", base.replace('-', ""));
     fonts_res.set(name.clone().into_bytes(), Object::Dict(f));
-    let substituted = (!inputs.family_requested).then(|| base.to_string());
-    let shown = name.clone();
-    Ok(FontChoice {
-        show_font: name,
-        encode: Box::new(move |s: &str| Some(vec![Type3Run { name: shown.clone(), bytes: pdfcraft_fonts::win_ansi(s), spacing: None }])),
-        substituted,
-    })
+    name
 }
 
 /// The paragraph's move in the space it is drawn in: the move is in page space, so it is taken
@@ -1105,7 +1110,20 @@ pub(crate) fn rewrite_block_from(
     let o = &first.origin;
     let last = members.last().copied().unwrap_or(first);
     let emit = &last.origin;
-    let (font_name, ParaStyle { state: o_state, size, old_size, k }) = paragraph_style(o, style, b.phrase_size())?;
+    let (mut font_name, ParaStyle { state: o_state, size, old_size, k }) = paragraph_style(o, style, b.phrase_size())?;
+    let (family, bold, italic) = style.family.unwrap_or((source_family(&b.base_font), b.bold, b.italic));
+    let bold = style.bold.unwrap_or(bold);
+    // An explicit standard family can draw the WinAnsi portion of a Chinese paragraph itself.
+    // Give the partial-font writer its actual metrics, including for justified or turned text.
+    let chinese_standard = style.family.is_some()
+        && !first.visual_order
+        && flat.chars().any(pdfcraft_fonts::chinese_character)
+        && !super::japanese_text(doc, &flat)
+        && (pdfcraft_fonts::system_chinese().is_some() || pdfcraft_fonts::ShapedScript::Chinese.font().is_some())
+        && flat.chars().all(|c| pdfcraft_fonts::win_ansi_byte(c).is_some() || pdfcraft_fonts::chinese_character(c));
+    if chinese_standard {
+        font_name = standard_resource(&mut fonts_res, family.base_font(bold, italic));
+    }
     let source = source_font(doc, &fonts_res, &font_name, first, &flat, style);
     let reuse = source.reuse;
     // Preserve every drawable source glyph; cache missing-glyph lookups as well.
@@ -1114,7 +1132,11 @@ pub(crate) fn rewrite_block_from(
     let mut source_advances: HashMap<char, Option<f64>> = source
         .metrics
         .as_ref()
-        .filter(|_| !reuse && upright && !hebrew && !visual_indic && style.family.is_none() && style.bold.is_none() && needs_type3(&flat))
+        .filter(|_| {
+            !reuse
+                && (chinese_standard || (upright && !hebrew && !visual_indic && style.family.is_none() && style.bold.is_none()))
+                && needs_type3(&flat)
+        })
         .map(|m| {
             let mut advances = HashMap::new();
             for ch in flat.chars() {
@@ -1130,9 +1152,6 @@ pub(crate) fn rewrite_block_from(
     }
     let source_chars: HashSet<char> = source_advances.iter().filter_map(|(&ch, width)| width.map(|_| ch)).collect();
     let partial_reuse = !source_chars.is_empty();
-    // The chosen style also determines the real Japanese fallback outlines and advances.
-    let (family, bold, italic) = style.family.unwrap_or((source_family(&b.base_font), b.bold, b.italic));
-    let bold = style.bold.unwrap_or(bold);
     let [dx, dy] = style.offset.unwrap_or([0.0, 0.0]);
     if !(dx.is_finite() && dy.is_finite()) {
         return Err(EditError::Invalid("the paragraph can't be moved that far".into()));
@@ -1161,7 +1180,7 @@ pub(crate) fn rewrite_block_from(
     let tm = emit_text_matrix(o, emit)?;
     let type3 = if !reuse && needs_type3(&flat) {
         let missing: String = flat.chars().filter(|ch| !source_chars.contains(ch)).collect();
-        Some(type3_font(doc, &mut fonts_res, &missing, family, bold, max_glyphs)?)
+        Some(type3_font(doc, &mut fonts_res, &missing, (family, bold), chinese_standard, max_glyphs)?)
     } else {
         None
     };

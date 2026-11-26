@@ -16,6 +16,9 @@ fn font_name(base: &str) -> String {
 #[cfg(test)]
 pub(super) use pdfcraft_fonts::shaped_text::GLYPHS_PER_FONT;
 
+mod chinese_font;
+use chinese_font::DocumentFonts;
+
 /// A line of a shaped-text item after layout: its text, whether its paragraph runs right to left,
 /// its paragraph, its pieces in drawing order and its width at the item's size.
 pub(super) type LaidLine = (String, bool, usize, Vec<Piece>, f64);
@@ -63,16 +66,7 @@ pub(super) fn draw_laid_shaped(
     let r = text_rect(t);
     let latin = font_name(t.family.base_font(t.bold, t.italic));
     let shaped =
-        ShapedFonts::new(shaped_text::clusters(laid.iter().map(|(_, _, _, pieces, _)| pieces.as_slice())), outline, taken, fonts, "PCAr", &mut |o| {
-            Object::Ref(doc.add(o))
-        })
-        .map_err(|(e, c)| match c.script {
-            ShapedScript::Arabic => arabic_error(e, &c.text),
-            ShapedScript::Hebrew => hebrew_error(e, &c.text),
-            ShapedScript::Chinese => chinese_error(e, &c.text),
-            ShapedScript::Thai => thai_error(e, &c.text),
-            ShapedScript::Latin => EditError::Invalid(pdfcraft_fonts::shaped_text::latin_message(e, &c.text)),
-        })?;
+        DocumentFonts::new(doc, shaped_text::clusters(laid.iter().map(|(_, _, _, pieces, _)| pieces.as_slice())), outline, taken, fonts, "PCAr")?;
     out.extend(format!("BT {}\n", t.fill_op()).bytes());
     if t.char_spacing != 0.0 {
         out.extend(format!("{} Tc\n", n(t.char_spacing)).bytes());
@@ -143,9 +137,10 @@ fn draw_document_font(
     let mut fonts = Dict::new();
     fonts.set(alias.as_bytes().to_vec(), font);
     use super::layout::DocumentRun;
-    let fallback = ShapedFonts::new(
+    let fallback = DocumentFonts::new(
+        doc,
         rows.iter()
-            .flat_map(|(_, _, _, rs)| rs.iter())
+            .flat_map(|(_, _, _, runs)| runs.iter())
             .filter_map(|r| match r {
                 DocumentRun::Chinese(cs) => Some(cs.iter()),
                 _ => None,
@@ -155,9 +150,7 @@ fn draw_document_font(
         taken,
         &mut fonts,
         "PCArCJK",
-        &mut |o| Object::Ref(doc.add(o)),
-    )
-    .map_err(|(e, c)| chinese_error(e, &c.text))?;
+    )?;
     res.set(b"Font".to_vec(), Object::Dict(fonts));
     let paragraphs: Vec<_> = rows.iter().map(|r| r.2).collect();
     let rect = norm(t.rect);
