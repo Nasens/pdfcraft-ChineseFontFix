@@ -2820,6 +2820,7 @@ fn japanese_replacement_missing_a_glyph_after_240_changes_nothing() {
         .expect("some CJK character is outside every face");
     let replacement = format!("{}{missing}", covered_japanese_chars(241));
     let mut doc = text_page("BT /F2 12 Tf 72 700 Td (ab) Tj ET");
+    doc.update_dict(doc.root().unwrap(), |d| d.set(b"Lang".to_vec(), pdfcraft_cos::PdfString::text("ja"))).unwrap();
     let saved = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let snapshot = doc.clone();
     let err = text::replace_line(&mut doc, 0, 0, &replacement).unwrap_err().to_string();

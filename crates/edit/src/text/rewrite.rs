@@ -104,7 +104,7 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
                     }
                 }
                 replacement.push(Op::new("Tf", vec![Object::name(&target.font), pdfcraft_content::num(size)]));
-                substituted = Some(format!("{} Type3", fallback.family));
+                substituted = Some(fallback.description());
             } else {
                 // The words the line's font can show keep it; only the others are set in the
                 // substitute (#2378): a subset without `V` or `ü` no longer turns the whole line
@@ -600,7 +600,7 @@ fn choose_font(inputs: &FontInputs<'_>, fonts_res: &mut Dict) -> Result<FontChoi
         });
     }
     if let Some(fallback) = inputs.type3.cloned() {
-        let substituted = Some(if fallback.embedded.is_some() { fallback.family.into() } else { format!("{} Type3", fallback.family) });
+        let substituted = Some(fallback.description());
         let first = fallback.names.first().cloned().ok_or_else(no_japanese_font)?;
         return Ok(FontChoice { show_font: first, encode: Box::new(move |s: &str| type3_encode(&fallback, s)), substituted });
     }

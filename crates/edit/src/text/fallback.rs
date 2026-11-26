@@ -244,6 +244,12 @@ pub(crate) struct Type3Fallback {
     pub(super) embedded: Option<Metrics>,
 }
 
+impl Type3Fallback {
+    pub(super) fn description(&self) -> String {
+        if self.embedded.is_some() { self.family.to_owned() } else { format!("{} Type3", self.family) }
+    }
+}
+
 /// One glyph of a generated font: its code there, its character, its glyph procedure and advance.
 pub(crate) struct Type3Glyph {
     pub(crate) code: u8,
@@ -425,6 +431,9 @@ pub(super) fn type3_font(
     if (prefer_chinese || missing_han)
         && let Some(face) = pdfcraft_fonts::system_chinese()
     {
+        if let Some(ch) = text.chars().find(|&ch| !pdfcraft_fonts::chinese_has(ch)) {
+            return Err(EditError::Invalid(format!("Microsoft YaHei has no glyph for U+{:04X}", u32::from(ch))));
+        }
         let name = pdfcraft_fonts::embedding::embed(doc, fonts_res, &face.bytes, &face.name).map_err(EditError::Invalid)?;
         let font =
             fonts_res.get(name.as_bytes()).and_then(|f| doc.dict(f)).ok_or_else(|| EditError::Invalid("missing Chinese document font".into()))?;
