@@ -1641,19 +1641,28 @@ mod tests {
             fx.in_room(Room::Window).settle();
             let field = fx.by_label("Font family").expect("family field");
             fx.click(&field).settle();
-            // Scroll past the host actions so both installed rows are on screen.
-            let at = fx.by_label("Reload").expect("font actions").center();
-            fx.frame(vec![
-                egui::Event::PointerMoved(at),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                    delta: egui::vec2(0., -280.),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ])
-            .settle();
+            // The optional WenKai and document rows can put Reload below the viewport.
+            let at = ["Reload", "Load font…", "Keep source fonts", "Search", "Helvetica"]
+                .iter()
+                .find_map(|label| fx.by_label(label))
+                .expect("a visible font menu row")
+                .center();
+            for _ in 0..3 {
+                if fx.by_label("Favorite Inter").is_some() && fx.by_label("Favorite JetBrains Mono").is_some() {
+                    break;
+                }
+                fx.frame(vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        delta: egui::vec2(0., -280.),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ])
+                .settle();
+            }
             fx
         };
         let mut add = picker(false);
