@@ -28,12 +28,12 @@ fn main() {
     } else if required {
         println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
     }
-    // Windows PDF writers use the installed document face. Only the GUI references the
-    // full interface list, so the linker can omit WenKai from the Windows CLI executable.
+    // The Windows installer stages WenKai once as a private application file.
+    // Leave its manifest metadata here for both clients.
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let ui = format!("&[\n{common}{chinese}]");
-    let document = if windows { format!("&[\n{common}]") } else { "CRAFT_UI_FONTS".to_owned() };
-    let src = format!("pub static CRAFT_UI_FONTS: &[EmbeddedFace] = {ui};\npub static CRAFT_FONTS: &[EmbeddedFace] = {document};\n");
+    let document = if windows { format!("&[\n{common}]") } else { "UI_FONT_METADATA".to_owned() };
+    let src = format!("pub static UI_FONT_METADATA: &[EmbeddedFace] = {ui};\npub static CRAFT_FONTS: &[EmbeddedFace] = {document};\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, src) {
         println!("cargo::error=writing {}: {e}", out.display());
@@ -112,12 +112,16 @@ fn manifest(dir: &std::path::Path, manifest: &std::path::Path, wasm: bool, stric
         let path = dir.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;
         println!("cargo::rerun-if-changed={}", path.display());
         let scripts: Vec<String> = entry.scripts.iter().map(|s| format!("{s:?}")).collect();
+        let bytes = if family == "LXGW WenKai Lite" && style == "Regular" && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            "&[]".to_owned()
+        } else {
+            format!("include_bytes!({:?})", path.display().to_string())
+        };
         let _ = writeln!(
             out,
-            "    EmbeddedFace {{ family: {family:?}, style: {style:?}, scripts: &[{}], index: {}, bytes: include_bytes!({:?}), role: {:?} }},",
+            "    EmbeddedFace {{ family: {family:?}, style: {style:?}, scripts: &[{}], index: {}, bytes: {bytes}, role: {:?} }},",
             scripts.join(", "),
             entry.index,
-            path.display().to_string(),
             entry.role.as_deref(),
         );
     }

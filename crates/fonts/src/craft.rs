@@ -10,6 +10,55 @@ pub use craft_fonts_build::EmbeddedFace;
 
 include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 
+/// Manifest faces available to the interface, including the private Windows font.
+pub fn ui_faces() -> &'static [EmbeddedFace] {
+    #[cfg(not(windows))]
+    {
+        UI_FONT_METADATA
+    }
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        static FACES: OnceLock<Vec<EmbeddedFace>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            UI_FONT_METADATA
+                .iter()
+                .filter_map(|face| {
+                    if !face.bytes.is_empty() {
+                        return Some(*face);
+                    }
+                    Some(EmbeddedFace { bytes: windows_wenkai()?, ..*face })
+                })
+                .collect()
+        })
+    }
+}
+
+#[cfg(windows)]
+fn windows_wenkai() -> Option<&'static [u8]> {
+    use std::{io::Read, path::PathBuf, sync::OnceLock};
+    const FILE: &str = "LXGWWenKaiLite-Regular.ttf";
+    static BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            let installed = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join(FILE)));
+            // Developer builds and tests can use the same manifest checkout used by Cargo.
+            let source = std::env::var_os("CRAFT_FONTS_DIR").map(|dir| PathBuf::from(dir).join("fonts/lxgw-wenkai-lite").join(FILE));
+            [installed, source].into_iter().flatten().find_map(|path| {
+                let file = std::fs::File::open(path).ok()?;
+                let limit = crate::embedding::MAX_DOCUMENT_FONT_BYTES as u64;
+                if file.metadata().ok()?.len() > limit {
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+                let (_, name) = crate::embedding::document_input_names(&bytes).ok()?;
+                (name == "LXGWWenKaiLite-Regular").then_some(bytes)
+            })
+        })
+        .as_deref()
+}
+
 /// The `Jpan` craft-fonts faces in the order the interface prefers them: BIZ UDPGothic (a UI
 /// face) first, then the rest in manifest order. Empty without craft-fonts.
 pub fn ui_japanese_fonts() -> Vec<&'static EmbeddedFace> {
@@ -23,7 +72,7 @@ pub fn ui_japanese_fonts() -> Vec<&'static EmbeddedFace> {
 /// Empty when built without craft-fonts (Chinese text then shows the font system's
 /// replacement glyph, the same degraded mode as Japanese without craft-fonts).
 pub fn ui_chinese_fonts() -> Vec<&'static EmbeddedFace> {
-    CRAFT_UI_FONTS.iter().filter(|f| f.has_script("Hans")).collect()
+    ui_faces().iter().filter(|f| f.has_script("Hans")).collect()
 }
 
 /// The `Arab` craft-fonts faces for Arabic-script interface text (file names, document titles),
@@ -100,7 +149,7 @@ fn hebrew_face(faces: &[EmbeddedFace], bold: bool) -> Option<&EmbeddedFace> {
 /// metrics then sink it below the line. Preferring the UI language's face keeps one line in
 /// one face with one baseline.
 pub fn ui_cjk_fonts(prefer_hans: bool) -> Vec<&'static EmbeddedFace> {
-    order_cjk(CRAFT_UI_FONTS.iter(), prefer_hans)
+    order_cjk(ui_faces().iter(), prefer_hans)
 }
 
 fn order_cjk<'a>(faces: impl IntoIterator<Item = &'a EmbeddedFace>, prefer_hans: bool) -> Vec<&'a EmbeddedFace> {
@@ -355,7 +404,7 @@ mod tests {
         let ui = ui_japanese_fonts();
         assert_eq!(ui.len(), CRAFT_FONTS.iter().filter(|f| f.has_script("Jpan")).count());
         let ui_zh = ui_chinese_fonts();
-        assert_eq!(ui_zh.len(), CRAFT_UI_FONTS.iter().filter(|f| f.has_script("Hans")).count());
+        assert_eq!(ui_zh.len(), ui_faces().iter().filter(|f| f.has_script("Hans")).count());
         if CRAFT_FONTS.is_empty() {
             eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese faces, as expected");
             assert!(SHIPPORI_MINCHO.is_none() && ui.is_empty() && ui_zh.is_empty());

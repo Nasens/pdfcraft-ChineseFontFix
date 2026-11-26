@@ -586,5 +586,8 @@ pub(crate) fn undrawable(c: char) -> EditError {
 
 /// The wording of the refusal for text with `c`, which the standard fonts can't draw.
 pub fn undrawable_message(c: char) -> String {
+    if pdfcraft_fonts::chinese_character(c) {
+        return format!("No available document font can draw {c} (U+{:04X}). Select or load an embeddable Chinese font.", u32::from(c));
+    }
     format!("the standard fonts can't draw \"{c}\" (U+{:04X}); only Western European characters can be added as text for now", u32::from(c))
 }

@@ -446,7 +446,10 @@ pub(super) fn type3_font(
         }
         return Ok(Type3Fallback { family: "Microsoft YaHei", names: vec![name], widths, codes: HashMap::new(), embedded: Some(metrics) });
     }
-    if prefer_chinese && let Some(face) = pdfcraft_fonts::ShapedScript::Chinese.font() {
+    let windows_han = cfg!(windows) && !crate::text::japanese_text(doc, text) && text.chars().all(pdfcraft_fonts::chinese_character);
+    if (prefer_chinese || windows_han)
+        && let Some(face) = pdfcraft_fonts::ShapedScript::Chinese.font()
+    {
         faces.insert(0, face);
     }
     // Each unique character once, in order of first appearance.

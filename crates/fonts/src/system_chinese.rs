@@ -12,6 +12,11 @@ pub fn system_chinese() -> Option<&'static SystemChinese> {
     use std::{io::Read, path::PathBuf, sync::OnceLock};
     static FONT: OnceLock<Option<SystemChinese>> = OnceLock::new();
     FONT.get_or_init(|| {
+        // The packaged face already supplies the same shaping and outline path used on
+        // other native platforms. Consult the licensed system program only without it.
+        if crate::ShapedScript::Chinese.font().is_some() {
+            return None;
+        }
         let path = PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts/msyh.ttc");
         let file = std::fs::File::open(path).ok()?;
         let max = crate::embedding::MAX_DOCUMENT_FONT_BYTES as u64;

@@ -294,7 +294,7 @@ impl CharacterPreparation<'_> {
                     substituted = Some("Microsoft YaHei".into());
                     resolver.embed_face(face.name.clone(), &face.bytes, &face.name, "the Chinese document font could not be loaded")?
                 } else if needs_type3(&text) {
-                    fallback.prepare(source, ch, &text, chars.len(), !japanese && explicit_font)?
+                    fallback.prepare(source, ch, &text, chars.len(), !japanese && (cfg!(windows) || explicit_font))?
                 } else {
                     let name = resolver.substitute_font(source);
                     substituted = Some(source_family(&source.base_font).base_font(source.bold, source.italic).to_owned());

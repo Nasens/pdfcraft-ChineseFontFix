@@ -235,6 +235,9 @@ fn validate(c: &Content) -> Result<(), EditError> {
                 first_undrawable(t)
             };
             if let Some(c) = undrawable {
+                if pdfcraft_fonts::chinese_character(c) {
+                    return Err(crate::undrawable(c));
+                }
                 if let Some(face) = &t.document_font {
                     return Err(EditError::Invalid(format!("{} cannot show {c} (U+{:04X})", face.name(), u32::from(c))));
                 }

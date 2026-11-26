@@ -102,6 +102,11 @@ pub fn document_face_names(bytes: &[u8], index: u32) -> Result<(String, String),
     let f = FontRef::from_index(bytes, index).map_err(|e| e.to_string())?;
     validate_face(&f)?;
     let (family, face) = face_names(&f)?;
+    // validate() already rejected restricted, preview/print-only and bitmap-only
+    // programs. A full program also respects the no-subsetting bit.
+    if f.os2().is_ok_and(|table| matches!(table.fs_type() & !0x0100, 0 | 0x0008)) {
+        return Ok((family, face));
+    }
     let key = face_key(&family);
     if ["sourcehan", "sourceserif", "sourcesans", "notosanscjk", "notoserifcjk"].iter().any(|n| key.starts_with(n)) {
         return Err("this font family is excluded by the project's asset policy".into());
@@ -109,11 +114,6 @@ pub fn document_face_names(bytes: &[u8], index: u32) -> Result<(String, String),
     // An Adobe scan that could not finish fails closed, like a match.
     if any_name_record(&f, &[StringId::COPYRIGHT_NOTICE, StringId::MANUFACTURER], |t| t.to_ascii_lowercase().contains("adobe")) != Some(false) {
         return Err("Adobe-authored font assets are excluded by the project's asset policy".into());
-    }
-    // validate() already rejected restricted, preview/print-only and bitmap-only
-    // programs. A full program also respects the no-subsetting bit.
-    if f.os2().is_ok_and(|table| matches!(table.fs_type() & !0x0100, 0 | 0x0008)) {
-        return Ok((family, face));
     }
     let licences = ["SIL OPEN FONT", "SIL Open Font", "Apache License", "Ubuntu Font Licence", "Bitstream Vera", "MIT License"];
     if any_name_record(&f, &[StringId::LICENSE_DESCRIPTION], |t| licences.iter().any(|l| t.contains(l))) != Some(true) {
