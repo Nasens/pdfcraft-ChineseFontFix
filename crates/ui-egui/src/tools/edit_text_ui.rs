@@ -1553,6 +1553,31 @@ mod tests {
         (app, ed)
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn font_picker_finds_installed_chinese_names_in_both_editors() {
+        use crate::format_text_ui::{Target, panel};
+        use craft::ui::testing::{Fixture, Room};
+        let Some(windows) = std::env::var_os("WINDIR") else { return };
+        let path = std::path::PathBuf::from(windows).join("Fonts/simsun.ttc");
+        if !path.is_file() {
+            return;
+        }
+        for paragraph in [false, true] {
+            let (mut app, editor) = preview_app();
+            app.document_fonts = Some(crate::files::InstalledFonts::new(pdfcraft_engine::text_fonts::discover(std::slice::from_ref(&path))));
+            let mut fx = Fixture::new(move |ui| {
+                let target = if paragraph { Target::Paragraph(Box::new(editor.clone())) } else { Target::Armed(app.text_style.clone()) };
+                panel(&mut app, ui, 0, target, None, &[]);
+            });
+            fx.in_room(Room::Window).settle();
+            let field = fx.by_label("Font family").expect("family field");
+            fx.click(&field).settle();
+            fx.type_text("宋体").settle();
+            assert!(fx.by_label("Favorite SimSun").is_some(), "Chinese input finds the installed English family");
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn font_picker_stars_survive_restart_and_toggle_from_either_editor() {
