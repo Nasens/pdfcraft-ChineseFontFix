@@ -355,6 +355,7 @@ impl PdfCraftApp {
             all_tools_tab: (None, false),
             recent: Vec::new(),
             recent_font_families: Vec::new(),
+            favorite_font_families: Vec::new(),
             recent_limit: crate::RECENT_FILES_DEFAULT,
             recent_view: craft::ui::shell::RecentView::List,
             recent_sort: craft::ui::shell::RecentSort::Opened,

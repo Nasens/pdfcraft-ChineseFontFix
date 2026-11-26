@@ -406,6 +406,7 @@ pub struct PdfCraftApp {
     all_tools_tab: (Option<DocId>, bool),
     pub recent: Vec<RecentFile>,
     pub(crate) recent_font_families: Vec<String>,
+    pub(crate) favorite_font_families: Vec<String>,
     /// How many recent files to keep, 0 for no list (Preferences ▸ Documents and view, #5572).
     pub recent_limit: usize,
     /// Home's recent files as cards or as a list.

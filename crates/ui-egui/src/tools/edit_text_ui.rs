@@ -1553,6 +1553,53 @@ mod tests {
         (app, ed)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn font_picker_stars_survive_restart_and_toggle_from_either_editor() {
+        use crate::format_text_ui::{Target, panel};
+        use craft::settings::{Location, OpenOptions};
+        use craft::ui::testing::{Fixture, Room};
+
+        let dir = tempfile::tempdir().unwrap();
+        let open_store = || crate::settings::Store::open_with(OpenOptions::new(Location::Dir(dir.path().into()))).0;
+        let picker = |paragraph: bool| {
+            let (mut app, editor) = preview_app();
+            let store = open_store();
+            app.apply_settings(store.get());
+            app.attach_settings(store);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Inter-Regular.ttf");
+            let installed = crate::files::InstalledFonts::new(pdfcraft_engine::text_fonts::discover(&[path]));
+            assert!(installed.catalog.family("Inter").is_some());
+            app.document_fonts = Some(installed);
+            let depth = app.session.get(app.views[0].id).unwrap().undo_depth();
+            let mut fx = Fixture::new(move |ui| {
+                let target = if paragraph { Target::Paragraph(Box::new(editor.clone())) } else { Target::Armed(app.text_style.clone()) };
+                panel(&mut app, ui, 0, target, None, &[]);
+                assert!(app.recent_font_families.is_empty(), "starring must not apply a font");
+                assert_eq!(app.session.get(app.views[0].id).unwrap().undo_depth(), depth);
+            });
+            fx.in_room(Room::Window).settle();
+            let field = fx.by_label("Font family").expect("family field");
+            fx.click(&field).settle();
+            fx
+        };
+        let mut add = picker(false);
+        // A complete search also parses as a family if the field loses focus.
+        add.type_text("Inter").settle();
+        let star = add.by_label("Favorite Inter").expect("installed family star");
+        add.click(&star).settle();
+        assert_eq!(open_store().get().recent.favorite_font_families.as_deref().unwrap(), ["Inter"]);
+        drop(add);
+
+        let mut edit = picker(true);
+        let filter = edit.by_label("Show favorite fonts").expect("favorites filter");
+        edit.click(&filter).settle();
+        let star = edit.by_label("Favorite Inter").expect("saved favorite in the other picker");
+        edit.click(&star).settle();
+        assert!(edit.by_label("Favorite Inter").is_none(), "unstarred family leaves the filtered list");
+        assert!(open_store().get().recent.favorite_font_families.as_deref().unwrap().is_empty());
+    }
+
     #[test]
     fn review_committing_the_shown_size_applies_it_to_a_mixed_selection() {
         let (_app, mut ed) = preview_app();

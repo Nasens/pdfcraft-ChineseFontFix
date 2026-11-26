@@ -188,6 +188,8 @@ pub struct Recent {
     pub recent_limit: Option<u32>,
     /// Font families explicitly used in the document, newest first.
     pub font_families: Option<Vec<String>>,
+    /// Installed families the user starred in the document font picker.
+    pub favorite_font_families: Option<Vec<String>>,
     pub recent_view: Option<String>,
     pub recent_sort: Option<String>,
 }
@@ -667,6 +669,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
         Recent {
             recent: r.text("recent"),
             font_families: r.list("font_families"),
+            favorite_font_families: r.list("favorite_font_families"),
             recent_limit: r.f64("recent_limit").filter(|n| *n >= 0.0 && n.is_finite() && n.fract() == 0.0).map(|n| n as u32),
             recent_view: r.string("recent_view"),
             recent_sort: r.string("recent_sort"),
