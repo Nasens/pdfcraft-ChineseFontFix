@@ -55,7 +55,7 @@ they can draw all of it, and the bundled Inter face (`assets/fonts`) for the Lat
 Cyrillic letters they lack (Uzbek `қизил`, Kazakh `әже`): that face needs no build input, so
 these work in every build, the web one included. Choosing another face
 is explicit. When a selected page resource lacks a Han character or full-width punctuation,
-the editor can complete the same face or use the Chinese fallback. Windows first reads the same private LXGW WenKai Lite file as the interface. Other native builds can include LXGW WenKai Lite.
+the editor can complete the same face or use the Chinese fallback. Windows uses the LXGW WenKai Lite face embedded in the running application. Other native builds can include LXGW WenKai Lite.
 **Load font…** and the installed-font picker accept files up to 32 MiB, including the first 32
 faces of TTC/OTC collections. Loading a collection opens a choice of embeddable faces. Select a
 specific installed face in the font picker or pass its zero-based `face_index` to
@@ -226,7 +226,7 @@ same way. What is still missing is an identity that survives save and reopen (de
 
 ## Adding Chinese text
 
-Choose **Edit PDF → Add Text** and type directly. On Windows, the selected font draws every character it supports. Missing Han characters and Chinese punctuation use the packaged LXGW WenKai Lite face. The interface and both PDF writers read the same private font file beside the executables. The installer does not register a system font. Choosing Inter for `ABC居住123` keeps the Latin letters and digits in Inter. If the packaged face is unavailable, Windows can use an eligible installed Microsoft YaHei Regular. Choose or load another embeddable Chinese face if the fallback cannot draw your text. Other native builds that include LXGW WenKai Lite use it for Chinese fallback.
+Choose **Edit PDF → Add Text** and type directly. On Windows, the selected font draws every character it supports. Missing Han characters and Chinese punctuation use the packaged LXGW WenKai Lite face. As in upstream releases, the desktop application and CLI each embed the original face, so either executable can use it independently. Choosing Inter for `ABC居住123` keeps the Latin letters and digits in Inter. If the packaged face is unavailable, Windows can use an eligible installed Microsoft YaHei Regular. Choose or load another embeddable Chinese face if the fallback cannot draw your text. Other native builds that include LXGW WenKai Lite use it for Chinese fallback.
 
 The Windows writer embeds the TrueType program in the PDF, so a recipient can view the text without installing the font. This can increase the PDF size. Font embedding in editable documents is governed by the font's embedding permissions. [Microsoft’s font redistribution FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)
 

@@ -17,23 +17,18 @@ mod cjk_scripts;
 fn main() {
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_DIR");
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
-    let (mut common, mut chinese) = (String::new(), String::new());
+    let mut src = String::from("pub static CRAFT_FONTS: &[EmbeddedFace] = &[\n");
     let required = std::env::var_os("CRAFT_FONTS_REQUIRED").is_some();
     if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
         match craft_fonts(&dir, required) {
-            Ok(entries) => (common, chinese) = entries,
+            Ok(entries) => src.push_str(&entries),
             Err(e) if required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
             Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
         }
     } else if required {
         println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
     }
-    // The Windows installer stages WenKai once as a private application file.
-    // Leave its manifest metadata here for both clients.
-    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    let ui = format!("&[\n{common}{chinese}]");
-    let document = if windows { format!("&[\n{common}]") } else { "UI_FONT_METADATA".to_owned() };
-    let src = format!("pub static UI_FONT_METADATA: &[EmbeddedFace] = {ui};\npub static CRAFT_FONTS: &[EmbeddedFace] = {document};\n");
+    src.push_str("];\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, src) {
         println!("cargo::error=writing {}: {e}", out.display());
@@ -43,10 +38,9 @@ fn main() {
 /// The main manifest, plus the native-only Simplified Chinese manifest. The latter is optional
 /// for ordinary builds and required when `CRAFT_FONTS_REQUIRED` is set, so a required build can
 /// never pass the Chinese UI tests only by skipping them.
-fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<(String, String), String> {
+fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> {
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
-    let common = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
-    let mut hans = String::new();
+    let mut out = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
     if !wasm {
         let chinese = dir.join("fonts/simplified-chinese-manifest.txt");
         println!("cargo::rerun-if-changed={}", chinese.display());
@@ -56,7 +50,7 @@ fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<(String, String)
             }
             Ok(false) => {}
             Ok(true) => match manifest(dir, &chinese, false, required) {
-                Ok(entries) => hans = entries,
+                Ok(entries) => out.push_str(&entries),
                 // A broken optional addition must never discard the main Japanese/symbol/RTL faces.
                 Err(e) if required => return Err(e),
                 Err(e) => println!("cargo::warning=skipping optional Chinese fonts: {e}"),
@@ -65,7 +59,7 @@ fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<(String, String)
             Err(e) => println!("cargo::warning=skipping optional Chinese fonts: {}: {e}", chinese.display()),
         }
     }
-    Ok((common, hans))
+    Ok(out)
 }
 
 /// One `EmbeddedFace { .. }` initialiser per manifest line, with the line's face index and role.
@@ -112,16 +106,12 @@ fn manifest(dir: &std::path::Path, manifest: &std::path::Path, wasm: bool, stric
         let path = dir.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;
         println!("cargo::rerun-if-changed={}", path.display());
         let scripts: Vec<String> = entry.scripts.iter().map(|s| format!("{s:?}")).collect();
-        let bytes = if family == "LXGW WenKai Lite" && style == "Regular" && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-            "&[]".to_owned()
-        } else {
-            format!("include_bytes!({:?})", path.display().to_string())
-        };
         let _ = writeln!(
             out,
-            "    EmbeddedFace {{ family: {family:?}, style: {style:?}, scripts: &[{}], index: {}, bytes: {bytes}, role: {:?} }},",
+            "    EmbeddedFace {{ family: {family:?}, style: {style:?}, scripts: &[{}], index: {}, bytes: include_bytes!({:?}), role: {:?} }},",
             scripts.join(", "),
             entry.index,
+            path.display().to_string(),
             entry.role.as_deref(),
         );
     }

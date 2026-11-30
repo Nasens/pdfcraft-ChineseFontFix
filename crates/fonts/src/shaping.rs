@@ -40,7 +40,7 @@ impl ShapedScript {
         match self {
             Self::Arabic => crate::document_arabic_font(),
             Self::Hebrew => crate::document_hebrew_font(false),
-            Self::Chinese => crate::ui_faces().iter().find(|f| f.family == "LXGW WenKai Lite" && f.style == "Regular" && f.has_script("Hans")),
+            Self::Chinese => crate::CRAFT_FONTS.iter().find(|f| f.family == "LXGW WenKai Lite" && f.style == "Regular" && f.has_script("Hans")),
             Self::Thai => crate::document_thai_font(),
             Self::Latin => crate::document_latin_fonts(false).into_iter().next(),
         }

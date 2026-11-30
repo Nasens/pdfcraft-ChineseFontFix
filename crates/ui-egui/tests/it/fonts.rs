@@ -61,7 +61,7 @@ fn japanese_ui_text_uses_craft_fonts() {
         let first_jp = stack.iter().position(|n| n.starts_with("BIZ UDPGothic")).expect("BIZ UDPGothic is a fallback");
         let own = stack.iter().position(|n| n == "Inter" || n == "JetBrainsMono").expect("the app's own font");
         assert!(own < first_jp, "{family:?}: {stack:?}");
-        assert!(stack[first_jp..].iter().all(|n| pdfcraft_fonts::ui_faces().iter().any(|f| f.name() == *n)), "{stack:?}");
+        assert!(stack[first_jp..].iter().all(|n| pdfcraft_fonts::CRAFT_FONTS.iter().any(|f| f.name() == *n)), "{stack:?}");
     }
     let mut fonts = Fonts::new(TextOptions::default(), defs);
     for id in families() {
@@ -127,7 +127,7 @@ fn arabic_ui_text_uses_craft_fonts() {
 /// and ష held apart by a zero-width non-joiner.
 #[test]
 fn telugu_ui_text_uses_craft_fonts() {
-    let telugu: Vec<String> = pdfcraft_fonts::ui_faces().iter().filter(|f| f.has_script("Telu")).map(|f| f.name()).collect();
+    let telugu: Vec<String> = pdfcraft_fonts::CRAFT_FONTS.iter().filter(|f| f.has_script("Telu")).map(|f| f.name()).collect();
     if telugu.is_empty() {
         eprintln!("skipping telugu_ui_text_uses_craft_fonts: no Telu face bundled (set CRAFT_FONTS_DIR with a Telugu face to run it)");
         return;

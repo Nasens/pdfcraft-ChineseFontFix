@@ -76,14 +76,7 @@ if (-not $SkipBuild) {
   [Environment]::SetEnvironmentVariable($flagVar, '-C target-feature=+crt-static')
   # Fail the build (rather than warn) if the icon/VERSIONINFO can't be embedded.
   $env:PDFCRAFT_REQUIRE_WINRES = '1'
-  # Optimize the installer binaries for size while retaining the full desktop and CLI feature sets.
-  $previousOptLevel = $env:CARGO_PROFILE_RELEASE_OPT_LEVEL
-  try {
-    if (-not $previousOptLevel) { $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = 'z' }
-    Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
-  } finally {
-    $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = $previousOptLevel
-  }
+  Invoke-Native "cargo build ($Target)" { cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target $Target }
 }
 
 $Bin = Join-Path $TargetDir "$Target\release"
@@ -134,18 +127,11 @@ if (-not (Test-Path (Join-Path $Models 'ATTRIBUTION.txt')) -or -not (Get-ChildIt
 $Docs = Join-Path $Stage 'font-licences'
 New-Item -ItemType Directory -Force -Path $Docs | Out-Null
 $HasCraftFontLicences = 0
-$HasWenKai = 0
-$WenKaiFile = 'LXGWWenKaiLite-Regular.ttf'
 if ($env:CRAFT_FONTS_DIR) {
   . (Join-Path $PSScriptRoot 'font-notices.ps1')
   # Validate both native manifests before copying anything. One family's notice cannot
   # stand in for another's; retain complete files, including copyright and reserved names.
   $fontNotices = @(Get-CraftFontNotices $env:CRAFT_FONTS_DIR (Test-Path Env:CRAFT_FONTS_REQUIRED))
-  $wenKaiSource = Join-Path $env:CRAFT_FONTS_DIR "fonts/lxgw-wenkai-lite/$WenKaiFile"
-  if (Test-Path -LiteralPath $wenKaiSource -PathType Leaf) {
-    Copy-Item -LiteralPath $wenKaiSource -Destination $Stage
-    $HasWenKai = 1
-  }
   foreach ($ofl in $fontNotices) {
     Copy-Item -LiteralPath $ofl.FullName -Destination (Join-Path $Docs "OFL-$($ofl.Directory.Name).txt")
     $HasCraftFontLicences = 1
@@ -159,7 +145,7 @@ Invoke-Native 'wix build' {
   wix build (Join-Path $PSScriptRoot 'pdfcraft.wxs') -arch $Arch `
     (Join-Path $PSScriptRoot 'installer-ui.wxs') `
     -d "Version=$MsiVersion" -d "BinDir=$Stage" -d "ModelsDir=$Models" -d "IconPath=$(Join-Path $Root 'assets\app-icon\pdfcraft.ico')" `
-    -d "HasWenKai=$HasWenKai" -d "DocsDir=$Docs" -d "HasCraftFontLicences=$HasCraftFontLicences" `
+    -d "DocsDir=$Docs" -d "HasCraftFontLicences=$HasCraftFontLicences" `
     -o $Msi
 }
 # Inspect the built MSI, not just the XML, before signing/publishing it. In a child process, so
@@ -179,7 +165,6 @@ $Portable = Join-Path $TargetDir "windows-package\pdfcraft-$Version-windows-$Arc
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage '*.exe') $Portable
-if ($HasWenKai) { Copy-Item -LiteralPath (Join-Path $Stage $WenKaiFile) -Destination $Portable }
 foreach ($f in 'NOTICE', 'LICENSE-document.txt') {
   Copy-Item (Join-Path $Stage $f) $Portable
 }
