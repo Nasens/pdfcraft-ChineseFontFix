@@ -62,6 +62,7 @@ fn settings_digest(settings: &pdfcraft_engine::HeaderFooter) -> u64 {
         pdfcraft_engine::FontFamily::Helvetica => 0,
         pdfcraft_engine::FontFamily::Times => 1,
         pdfcraft_engine::FontFamily::Courier => 2,
+        pdfcraft_engine::FontFamily::WenKai => 3,
     });
     // -0.0 equals 0.0 as a setting, so both hash as 0.0. (Listed settings are finite.)
     for v in std::iter::once(font_size).chain(color).chain(margins) {
