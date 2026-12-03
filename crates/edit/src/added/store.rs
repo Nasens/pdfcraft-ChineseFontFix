@@ -56,6 +56,7 @@ fn parse(doc: &Document, d: &Dict, faces: &mut Faces) -> Option<Content> {
         b"Text" => {
             let (family, bold, italic) = Family::from_base(d.name(b"Font").unwrap_or(b"Helvetica"));
             let family = if d.name(b"Family") == Some(b"WenKai") { Family::WenKai } else { family };
+            let font_resource = d.name(b"FontResource").map(|n| String::from_utf8_lossy(n).into_owned());
             let c = nums(doc, d.get(b"Color"));
             let text = d.get(b"Text").and_then(|t| doc.resolve(t).as_string().map(|s| s.to_text())).unwrap_or_default();
             let align = align_from(d.int(b"Align"));
@@ -85,6 +86,7 @@ fn parse(doc: &Document, d: &Dict, faces: &mut Faces) -> Option<Content> {
                 aligns: crate::paragraph_align::tidy(aligns, align),
                 // Items written before character spacing have none.
                 char_spacing: d.get(b"CharSpacing").and_then(Object::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0),
+                font_resource,
             };
             // An ink whose look isn't the stored colour (a file edited by hand) is none.
             t.drop_stale_ink();
@@ -182,6 +184,7 @@ pub fn scan_markers(doc: &Document) -> MarkerScan {
     scan
 }
 
+/// Validates that `c` has finite positions, sensible dimensions, and encodable text.
 fn validate(c: &Content) -> Result<(), EditError> {
     let r = c.rect();
     if !r.iter().all(|v| v.is_finite()) {
@@ -216,32 +219,35 @@ fn validate(c: &Content) -> Result<(), EditError> {
             if (r[2] - r[0]).abs() < 1.0 {
                 return Err(EditError::Invalid("the text box is too narrow".into()));
             }
-            if t.document_font.is_none() && t.text.chars().any(is_thai) && pdfcraft_fonts::document_thai_font().is_none() {
-                return Err(thai_error(GlyphError::NoFont, &t.text));
-            }
-            // Without the Arabic face, `draw` decides for the Arabic letters themselves (#403): a new
-            // item is refused with what's missing, and one that already holds Arabic stays movable.
-            // Everything else in it is drawn in the standard font, so it still has to fit.
-            let undrawable = if t.document_font.is_none() && t.text.chars().any(shaped_arabic) && pdfcraft_fonts::document_arabic_font().is_none() {
-                t.text.split('\n').find_map(|line| {
-                    line.chars().find(|c| {
-                        !(shaped_arabic(*c)
-                            || is_thai(*c) && pdfcraft_fonts::thai_has(*c)
-                            || super::layout::uses_chinese(t, *c) && pdfcraft_fonts::chinese_has(*c)
-                            || pdfcraft_fonts::win_ansi_encodable(*c))
+            if t.font_resource.is_none() {
+                if t.document_font.is_none() && t.text.chars().any(is_thai) && pdfcraft_fonts::document_thai_font().is_none() {
+                    return Err(thai_error(GlyphError::NoFont, &t.text));
+                }
+                // Without the Arabic face, `draw` decides for the Arabic letters themselves (#403): a new
+                // item is refused with what's missing, and one that already holds Arabic stays movable.
+                // Everything else in it is drawn in the standard font, so it still has to fit.
+                let undrawable = if t.document_font.is_none() && t.text.chars().any(shaped_arabic) && pdfcraft_fonts::document_arabic_font().is_none()
+                {
+                    t.text.split('\n').find_map(|line| {
+                        line.chars().find(|c| {
+                            !(shaped_arabic(*c)
+                                || is_thai(*c) && pdfcraft_fonts::thai_has(*c)
+                                || super::layout::uses_chinese(t, *c) && pdfcraft_fonts::chinese_has(*c)
+                                || pdfcraft_fonts::win_ansi_encodable(*c))
+                        })
                     })
-                })
-            } else {
-                first_undrawable(t)
-            };
-            if let Some(c) = undrawable {
-                if pdfcraft_fonts::chinese_character(c) {
+                } else {
+                    first_undrawable(t)
+                };
+                if let Some(c) = undrawable {
+                    if pdfcraft_fonts::chinese_character(c) {
+                        return Err(crate::undrawable(c));
+                    }
+                    if let Some(face) = &t.document_font {
+                        return Err(EditError::Invalid(format!("{} cannot show {c} (U+{:04X})", face.name(), u32::from(c))));
+                    }
                     return Err(crate::undrawable(c));
                 }
-                if let Some(face) = &t.document_font {
-                    return Err(EditError::Invalid(format!("{} cannot show {c} (U+{:04X})", face.name(), u32::from(c))));
-                }
-                return Err(crate::undrawable(c));
             }
         }
         Content::Image(_) => {
@@ -265,14 +271,20 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
     // without the Arabic fonts of the version it replaces.
     let mut pres = p.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     if let Some(r) = obj {
-        drop_fonts(doc, &mut pres, &own_fonts(doc, r));
+        let mut fonts = own_fonts(doc, p, r);
+        if let Content::Text(t) = c
+            && let Some(name) = &t.font_resource
+        {
+            fonts.retain(|font| font != name.as_bytes());
+        }
+        drop_fonts(doc, &mut pres, &fonts);
     }
     let taken = pres.get(b"Font").map(|f| doc.resolve(f)).and_then(|f| f.as_dict().cloned()).unwrap_or_default();
-    let (content, res) = draw(doc, c, view, &taken, obj.is_some())?;
+    let drawn = draw(doc, c, view, &taken, obj.is_some())?;
     if obj.is_none() {
         crate::check_on_top(doc, p)?;
     }
-    for (k, v) in res.iter() {
+    for (k, v) in drawn.resources.iter() {
         let mut sub = pres.get(k).map(|s| doc.resolve(s)).and_then(|s| s.as_dict().cloned()).unwrap_or_default();
         for (n2, o) in v.as_dict().into_iter().flat_map(|d| d.iter()) {
             sub.set(n2.clone(), o.clone());
@@ -287,7 +299,7 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
         && t.document_font.is_some()
     {
         let program = (|| {
-            let fonts = res.get(b"Font")?.as_dict()?;
+            let fonts = drawn.resources.get(b"Font")?.as_dict()?;
             let font = doc.dict(fonts.iter().find(|(key, _)| key.starts_with(b"PCArFace"))?.1)?;
             let cid = doc.dict(doc.resolve(font.get(b"DescendantFonts")?).as_array()?.first()?)?;
             let desc = doc.dict(cid.get(b"FontDescriptor")?)?;
@@ -296,11 +308,15 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
         .ok_or_else(|| EditError::Invalid("missing embedded font program".into()))?;
         added.set(b"FaceProgram".to_vec(), program);
     }
+    if let Some(rect) = drawn.custom_rect {
+        let arr = |v: &[f64]| Object::Array(v.iter().map(|x| Object::Real(*x)).collect());
+        added.set(b"Rect".to_vec(), arr(&rect));
+    }
     if user_unit != 1.0 {
         added.set(b"UserUnit".to_vec(), Object::Real(user_unit));
     }
     sd.set(b"PCAdded".to_vec(), Object::Dict(added));
-    let stream = Stream::flate(sd, &content);
+    let stream = Stream::flate(sd, &drawn.stream);
     match obj {
         Some(r) => {
             doc.set(r, Object::Stream(stream));
@@ -309,7 +325,7 @@ fn write(doc: &mut Document, page: usize, c: &Content, obj: Option<ObjRef>) -> R
         None => {
             // place_tagged appends a new stream; recover its reference.
             let p = page_list(doc).swap_remove(page);
-            place_tagged(doc, &p, TAG, content.clone(), false)?;
+            place_tagged(doc, &p, TAG, drawn.stream.clone(), false)?;
             let p = page_list(doc).swap_remove(page);
             let r = contents(doc, &p)?.last().and_then(Object::as_ref).ok_or_else(|| EditError::Invalid("could not add the content".into()))?;
             doc.set(r, Object::Stream(stream));
@@ -352,7 +368,7 @@ pub fn delete_content(doc: &mut Document, page: usize, index: usize) -> Result<(
     let a = find(doc, page, index)?;
     let p = page_list(doc).swap_remove(page);
     let list: Vec<Object> = contents(doc, &p)?.into_iter().filter(|o| o.as_ref() != Some(a.obj)).collect();
-    let fonts = own_fonts(doc, a.obj);
+    let fonts = own_fonts(doc, &p, a.obj);
     // Only the page's own resources carry an item's fonts (`write` gives the page a copy).
     let res = match p.dict.get(b"Resources") {
         Some(Object::Dict(d)) if !fonts.is_empty() => Some(d.clone()),
@@ -388,7 +404,7 @@ pub fn isolate_content(doc: &mut Document, page: usize, index: usize) -> Result<
 
 /// The Type 3 fonts an Arabic item's stream shows text with. Each item has its own (`draw_shaped`
 /// names them so), so they go when the item is replaced or deleted.
-fn own_fonts(doc: &Document, obj: ObjRef) -> Vec<Vec<u8>> {
+fn own_fonts(doc: &Document, page: &pdfcraft_model::Page, obj: ObjRef) -> Vec<Vec<u8>> {
     let Object::Stream(s) = &*doc.get(obj) else { return Vec::new() };
     // The stream is one this writer put there, so its decode is bounded by the stream itself: the
     // page limit alone would refuse an item larger than a page's content, and its fonts would stay
@@ -396,8 +412,23 @@ fn own_fonts(doc: &Document, obj: ObjRef) -> Vec<Vec<u8>> {
     let limit = pdfcraft_cos::MAX_PAGE_DECODED.max(s.raw.len().saturating_mul(16));
     let Ok(data) = s.decoded_within(limit) else { return Vec::new() };
     // Each name once: a stream that repeats a name is not copied out once per use.
-    let names: std::collections::BTreeSet<&[u8]> =
+    let mut names: std::collections::BTreeSet<&[u8]> =
         data.split(u8::is_ascii_whitespace).filter_map(|w| w.strip_prefix(b"/")).filter(|w| w.starts_with(b"PCAr")).collect();
+    // Choosing a page resource borrows it. A second item can select even a PCAr font
+    // that another item created, and must keep drawing when either item is replaced.
+    if !names.is_empty() {
+        for_each_content_entry(doc, page, |entry| {
+            with_resolved(doc, entry, |stream| {
+                if let Some(item) = stream.as_dict().and_then(|d| d.get(b"PCAdded")) {
+                    with_resolved(doc, item, |params| {
+                        if let Some(name) = params.as_dict().and_then(|d| d.name(b"FontResource")) {
+                            names.remove(name);
+                        }
+                    });
+                }
+            });
+        });
+    }
     names.into_iter().map(<[u8]>::to_vec).collect()
 }
 

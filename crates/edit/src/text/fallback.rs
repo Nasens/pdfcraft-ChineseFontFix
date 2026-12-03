@@ -711,7 +711,7 @@ pub(super) fn type3_encode(fallback: &Type3Fallback, text: &str) -> Option<Vec<T
 }
 
 /// Consecutive source/fallback runs, without allocating a list of input-derived runs.
-pub(super) fn source_fallback_runs<'a>(mut text: &'a str, source_chars: Option<&'a HashSet<char>>) -> impl Iterator<Item = (bool, &'a str)> + 'a {
+pub(crate) fn source_fallback_runs<'a>(mut text: &'a str, source_chars: Option<&'a HashSet<char>>) -> impl Iterator<Item = (bool, &'a str)> + 'a {
     std::iter::from_fn(move || {
         let first = text.chars().next()?;
         let source = source_chars.is_some_and(|chars| chars.contains(&first));

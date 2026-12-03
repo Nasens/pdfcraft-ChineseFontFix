@@ -147,17 +147,20 @@ impl Automation {
     }
 
     fn added_style(&self, a: &Args, t: &mut AddedText) -> Result<()> {
-        if a.get("font_path").is_some() {
-            if a.get("font").is_some() {
-                return Err(bad("choose either font or font_path"));
-            }
-            let (bytes, _) = self.read_font_face(a, "font_path")?;
-            t.set_document_font(pdfcraft_engine::AddedFont::from_bytes(bytes).map_err(failed)?);
-        } else if a.get("face_index").is_some() {
+        if ["font", "font_path", "font_resource"].into_iter().filter(|key| a.get(key).is_some()).count() > 1 {
+            return Err(bad("choose one of font, font_path or font_resource"));
+        }
+        if a.get("face_index").is_some() && a.get("font_path").is_none() {
             return Err(bad("face_index needs font_path"));
         }
+        if a.get("font_path").is_some() {
+            let (bytes, _) = self.read_font_face(a, "font_path")?;
+            t.set_document_font(pdfcraft_engine::AddedFont::from_bytes(bytes).map_err(failed)?);
+        } else if let Some(resource) = a.opt_str("font_resource")? {
+            t.set_font_resource(resource.to_owned());
+        }
         style(a, t)?;
-        if t.document_font.is_some() && (t.bold || t.italic) {
+        if (t.document_font.is_some() || t.font_resource.is_some()) && (t.bold || t.italic) {
             return Err(bad("select the desired font face to change its weight or slant"));
         }
         Ok(())
@@ -180,6 +183,9 @@ impl Automation {
                         v["type"] = json!("text");
                         v["text"] = json!(t.text);
                         v["font"] = json!(t.document_font.as_ref().map_or(t.family.label(), |f| f.name()));
+                        if let Some(resource) = &t.font_resource {
+                            v["font_resource"] = json!(resource);
+                        }
                         v["size"] = json!(t.size);
                         v["bold"] = json!(t.bold);
                         v["italic"] = json!(t.italic);
@@ -271,7 +277,24 @@ impl Automation {
                 if a.get("text").is_some() {
                     return Err(bad("images have no text"));
                 }
-                if ["font", "size", "bold", "italic", "color", "gray", "cmyk", "align", "aligns", "char_spacing"].iter().any(|k| a.get(k).is_some()) {
+                if [
+                    "font",
+                    "font_path",
+                    "font_resource",
+                    "face_index",
+                    "size",
+                    "bold",
+                    "italic",
+                    "color",
+                    "gray",
+                    "cmyk",
+                    "align",
+                    "aligns",
+                    "char_spacing",
+                ]
+                .iter()
+                .any(|k| a.get(k).is_some())
+                {
                     return Err(bad("font, size, bold, italic, color, gray, cmyk, align, aligns and char_spacing apply to text"));
                 }
                 if let Some(deg) = a.opt_int("rotate")? {

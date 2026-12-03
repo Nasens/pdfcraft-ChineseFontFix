@@ -389,7 +389,7 @@ impl PdfCraftApp {
                 let page = match purpose {
                     FilePurpose::AddedTextFont { target, .. } => {
                         match pdfcraft_engine::AddedFont::from_bytes(bytes) {
-                            Ok(face) => crate::format_text_ui::apply_added_face(ctx, self, target, face),
+                            Ok(face) => crate::format_text_ui::apply_loaded_font(ctx, self, target, None, |style| style.set_document_font(face)),
                             Err(e) => self.notify_fmt("Couldn't load document font: {e}", &[("e", &e)]),
                         }
                         return;
@@ -403,11 +403,20 @@ impl PdfCraftApp {
                     return;
                 };
                 let Some((index, _)) = self.active_ids() else { return };
-                let Some(mut ed) = self.views.get(index).and_then(|v| v.session.line_editor.clone()).filter(|ed| ed.page == page) else { return };
-                // The font just loaded is the one the user wants: apply it to the paragraph, as
-                // choosing it from the document-font menu does, instead of only registering it (#2591).
-                ed.font_resource = Some(resource);
-                self.apply_line_format(ctx, index, ed);
+                let content = &self.views[index].session.content;
+                if let Some(mut ed) = self.views[index].session.line_editor.clone().filter(|ed| ed.page == page) {
+                    ed.font_resource = Some(resource);
+                    self.apply_line_format(ctx, index, ed);
+                } else {
+                    let target = if let Some(draft) = content.draft.as_ref().filter(|d| d.page == page) {
+                        AddedFontTarget::Draft { page, item: draft.index }
+                    } else if let Some((_, item)) = content.selected.filter(|(p, _)| *p == page) {
+                        AddedFontTarget::Item { page, item }
+                    } else {
+                        AddedFontTarget::Armed
+                    };
+                    crate::format_text_ui::apply_loaded_font(ctx, self, target, Some(page), |style| style.set_font_resource(resource));
+                }
             }
             FilePurpose::Combine => self.stage_combine(files),
             FilePurpose::InsertPages => self.insert_files(ctx, files),

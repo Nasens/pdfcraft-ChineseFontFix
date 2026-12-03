@@ -233,6 +233,9 @@ pub(super) fn chinese_error(e: GlyphError, text: &str) -> EditError {
 /// draw (or that has no face to draw it). Page-content tools refuse such text; the Add-text editor
 /// keeps it open.
 pub fn first_undrawable(t: &AddedText) -> Option<char> {
+    if t.font_resource.is_some() {
+        return None;
+    }
     if let Some(face) = &t.document_font {
         return document_advances(face, &t.text).into_iter().find(|(c, w)| *c != '\n' && !is_bidi_control(*c) && w.is_none()).map(|(c, _)| c);
     }

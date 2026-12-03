@@ -1,9 +1,10 @@
 //! Format text: the font; size, colour, lists and alignment; bold, italic, underline, superscript and
 //! subscript; line and paragraph spacing; horizontal scale and character spacing. One framework
 //! `FormatText` panel serves a paragraph being edited (with the fonts already on its page and the
-//! spacing controls) and added text (the standard families, size, colour, style, alignment and
-//! character spacing). What PdfCraft can't apply yet (lists, or line and paragraph spacing and
-//! scale for added text) is shown disabled and says so ([`unsupported`]).
+//! spacing controls) and added text (the page's fonts, installed/loaded fonts, standard families,
+//! size, colour, style, alignment and character spacing). What PdfCraft can't apply yet (lists, or
+//! line and paragraph spacing and scale for added text) is shown disabled and says so
+//! ([`unsupported`]).
 //!
 //! This module maps the panel's values from the thing being formatted ([`values`]) and its edits back
 //! onto it ([`apply`]); the layout, the number fields and their parsing are the framework's.
@@ -126,6 +127,7 @@ fn recolour(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, which: Reco
                     ctx,
                     pdfcraft_engine::Edit::UpdateContent { page, index, content: pdfcraft_engine::AddedContent::Text(style.clone()) },
                 ) {
+                    app.text_font_page = style.font_resource.as_ref().map(|_| (app.views[view].id, page));
                     app.text_style = AddedText { text: String::new(), rect: [0.0; 4], aligns: Vec::new(), ..style };
                 }
             }
@@ -302,7 +304,13 @@ pub(crate) fn values(target: &Target, fmt: Option<&SelectionFormatting>, sources
     let shown_font = match fmt {
         Some(fmt) if fmt.font_shown != tl!("Mixed") => Some(fmt.font_shown.clone()),
         Some(_) => None,
-        None => Some(look.document_font.as_ref().map_or(look.family.label(), |f| f.family()).to_string()),
+        None if look.document_font.is_some() => look.document_font.as_ref().map(|face| face.family().to_owned()),
+        None => Some(
+            look.font_resource
+                .as_ref()
+                .and_then(|r| sources.iter().find(|(res, _)| res == r).map(|(_, face)| face.clone()))
+                .unwrap_or_else(|| look.family.label().to_string()),
+        ),
     };
     character.family = shown_font.clone();
     if let Some(face) = &look.document_font {
@@ -316,8 +324,9 @@ pub(crate) fn values(target: &Target, fmt: Option<&SelectionFormatting>, sources
         Some(fmt) => fmt.color.map(rgba),
         None => Some(rgba(look.color)),
     };
-    character.faux_bold = fmt.map_or(Some(look.bold), |f| f.bold);
-    character.faux_italic = fmt.map_or(Some(look.italic), |f| f.italic);
+    let styleable = look.font_resource.is_none();
+    character.faux_bold = fmt.map_or(Some(look.bold && styleable), |f| f.bold);
+    character.faux_italic = fmt.map_or(Some(look.italic && styleable), |f| f.italic);
     character.underline = Some(extras.is_some_and(|e| e.underline));
     character.position = Some(match &paragraphs {
         Some(p) if pdfcraft_engine::text_script::is_in(p.text, p.selection.as_ref(), Script::Super) => BaselinePosition::Superscript,
@@ -346,14 +355,18 @@ pub(crate) fn values(target: &Target, fmt: Option<&SelectionFormatting>, sources
         }
         (Target::Paragraph(_), None) => None,
         _ if look.document_font.is_some() => None,
-        _ => Some(FontPick::Family(look.family)),
+        _ => match &look.font_resource {
+            Some(resource) if sources.iter().any(|(res, _)| res == resource) => Some(FontPick::Resource(resource.clone())),
+            _ => Some(FontPick::Family(look.family)),
+        },
     };
     Values { character, paragraph, line_spacing, font }
 }
 
 /// The controls `target` can't apply, each with why: the two list buttons always; underline, line
-/// and paragraph spacing and scale for added text; superscript and subscript for text
-/// that is not open for typing; alignment while a paragraph selection is not tidy.
+/// and paragraph spacing and scale for added text; bold and italic when added text uses an
+/// explicit document font; superscript and subscript for text that is not open for typing;
+/// alignment while a paragraph selection is not tidy.
 pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
     let planned = || Label::from(tl!("Planned").to_string());
     let mut out = vec![(FormatControl::BulletedList, planned()), (FormatControl::NumberedList, planned())];
@@ -370,6 +383,12 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
             (FormatControl::HorizontalScale, planned()),
         ]);
     }
+    if !matches!(target, Target::Paragraph(_)) && target.look().font_resource.is_some() {
+        out.extend([
+            (FormatControl::Bold, Label::from(tl!("Bold is determined by the selected document font").to_string())),
+            (FormatControl::Italic, Label::from(tl!("Italic is determined by the selected document font").to_string())),
+        ]);
+    }
     if paragraphs.is_none() {
         out.extend([(FormatControl::Superscript, planned()), (FormatControl::Subscript, planned())]);
     }
@@ -379,18 +398,28 @@ pub(crate) fn unsupported(target: &Target) -> Vec<(FormatControl, Label)> {
     out
 }
 
-/// The rows the font picker lists above the installed families, as groups of rows: for a paragraph
-/// (`sources` given) `Keep source fonts` and the page's fonts, then the standard three, then
-/// `Load font…`, `Reload` and what the installed-font scan found. Both editors offer WenKai when the packaged face is available. The caller borrows each group's rows into a `HostFontGroup`.
+/// The rows the font picker lists above the installed families, as groups of rows: `Keep source
+/// fonts` (when `keep_source`, i.e. editing an existing paragraph) and the page's fonts, then the
+/// standard three, then `Load font…`, `Reload` and what the installed-font scan found. The caller
+/// borrows each group's rows into a `HostFontGroup`.
 #[cfg(not(target_arch = "wasm32"))]
-fn font_groups(sources: Option<&[(String, String)]>, installed: Option<&[pdfcraft_engine::text_fonts::FontFile]>) -> Vec<Vec<HostFontRow>> {
+fn font_groups(
+    sources: Option<&[(String, String)]>,
+    keep_source: bool,
+    installed: Option<&[pdfcraft_engine::text_fonts::FontFile]>,
+) -> Vec<Vec<HostFontRow>> {
     let mut groups = Vec::new();
     if let Some(sources) = sources {
-        let mut page = vec![HostFontRow::action(FontPick::KeepSource.key(), tl!("Keep source fonts").to_string())];
+        let mut page = Vec::new();
+        if keep_source {
+            page.push(HostFontRow::action(FontPick::KeepSource.key(), tl!("Keep source fonts").to_string()));
+        }
         for (resource, face) in sources.iter().filter(|(r, _)| !r.starts_with("PCApproved")) {
             page.push(HostFontRow::face(FontPick::Resource(resource.clone()).key(), face.clone(), None));
         }
-        groups.push(page);
+        if !page.is_empty() {
+            groups.push(page);
+        }
     }
     let wenkai = pdfcraft_fonts::ShapedScript::Chinese.font().is_some().then_some(FontFamily::WenKai);
     groups.push(STANDARD.into_iter().chain(wenkai).map(|f| HostFontRow::face(FontPick::Family(f).key(), f.label(), None)).collect());
@@ -423,8 +452,8 @@ fn pick_installed<'a>(
 }
 
 /// Format text for `target`, and its edits applied. The colour swatch's request opens the app's
-/// colour picker, whose answer is applied to the same target when it comes. `fmt` and `sources` are
-/// the open paragraph's ([`values`]).
+/// colour picker, whose answer is applied to the same target when it comes. `fmt` is the open
+/// paragraph's ([`values`]); `sources` are the page's document fonts.
 pub(crate) fn panel(
     app: &mut PdfCraftApp,
     ui: &mut egui::Ui,
@@ -451,9 +480,8 @@ pub(crate) fn panel(
     apply(ui.ctx(), app, view, target, &out.edits);
 }
 
-/// The Format text controls for `target`, shown. The font row is the font picker over the installed
-/// families with the page's fonts, the standard three and `Load font…` above them, for a paragraph;
-/// added text shares the installed catalogue and file picker.
+/// The Format text controls for `target`, shown. On desktop, the font row is the font picker over
+/// the installed families with the page's fonts, the standard three and `Load font…` above them.
 fn show(
     ui: &mut egui::Ui,
     target: &Target,
@@ -507,7 +535,7 @@ fn show(
         settings.favorites_first = true;
         app.installed_document_fonts(false);
         let installed = app.document_fonts.as_ref();
-        let rows = font_groups(matches!(target, Target::Paragraph(_)).then_some(sources), installed.map(|i| i.files.as_slice()));
+        let rows = font_groups(Some(sources), matches!(target, Target::Paragraph(_)), installed.map(|i| i.files.as_slice()));
         let catalog = installed.map_or(&*EMPTY, |i| &i.catalog);
         static NO_FAMILIES: std::sync::LazyLock<font_menu::SearchIndex> = std::sync::LazyLock::new(Default::default);
         let index =
@@ -583,11 +611,15 @@ fn step(look: &mut AddedText, extras: Option<&mut Extras>, paragraphs: Option<&P
                 (v.is_finite() && SIZE_RANGE.contains(&v)).then_some(Special::Size(v))
             }
             CharacterChange::FauxBold(on) => {
-                look.bold = *on;
+                if look.font_resource.is_none() {
+                    look.bold = *on;
+                }
                 None
             }
             CharacterChange::FauxItalic(on) => {
-                look.italic = *on;
+                if look.font_resource.is_none() {
+                    look.italic = *on;
+                }
                 None
             }
             CharacterChange::Underline(on) => {
@@ -674,9 +706,17 @@ fn committed(edits: &[EditEvent<FormatTextChange>]) -> Vec<&FormatTextChange> {
         .collect()
 }
 
-/// Applies the edits of one pass to `target`: the engine edit that follows is one undoable change
-/// (`apply_line_format`, `restyle_draft` or an `UpdateContent`), made only when something changed.
-/// Only this pass's own edits are applied, so a second pass in a frame applies nothing again.
+/// Apply the style part of a font or size pick. Loading a file and scanning run separately.
+fn apply_added_special(style: &mut AddedText, special: Special) {
+    match special {
+        Special::Size(size) => style.size = size,
+        Special::Font(FontPick::Family(family)) => style.set_family(family),
+        Special::Font(FontPick::Resource(resource)) => style.set_font_resource(resource),
+        Special::Font(FontPick::KeepSource) => style.font_resource = None,
+        _ => {}
+    }
+}
+
 pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, target: Target, edits: &[EditEvent<FormatTextChange>]) {
     #[cfg(not(target_arch = "wasm32"))]
     let normalized: Vec<_> = edits.iter().cloned().map(|event| event.map(font_menu::choice)).collect();
@@ -718,15 +758,14 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
                     tidy: true,
                 };
                 match step(&mut style, None, Some(&paragraphs), change) {
-                    Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
                     Some(Special::Script(script)) => {
                         let mut next = toggled.take().unwrap_or_else(|| (*draft).clone());
                         if crate::edit_text_ui::toggle_script(&mut next.text, &mut next.selection, script) {
                             toggled = Some(next);
                         }
                     }
-                    _ => {}
+                    Some(special) => apply_added_special(&mut style, special),
+                    None => {}
                 }
             }
             if let Some(next) = toggled
@@ -741,10 +780,8 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
         Target::Added { page, index, text } => {
             let mut style = text.clone();
             for change in &changes {
-                match step(&mut style, None, None, change) {
-                    Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
-                    _ => {}
+                if let Some(special) = step(&mut style, None, None, change) {
+                    apply_added_special(&mut style, special);
                 }
             }
             if style != text {
@@ -753,20 +790,21 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
                     ctx,
                     pdfcraft_engine::Edit::UpdateContent { page, index, content: pdfcraft_engine::AddedContent::Text(style.clone()) },
                 ) {
+                    app.text_font_page = style.font_resource.as_ref().map(|_| (app.views[view].id, page));
                     app.text_style = AddedText { text: String::new(), rect: [0.0; 4], aligns: Vec::new(), ..style };
                 }
             }
         }
         Target::Armed(text) => {
+            let page = app.views.get(view).map(|v| v.current());
             let mut style = text.clone();
             for change in &changes {
-                match step(&mut style, None, None, change) {
-                    Some(Special::Size(size)) => style.size = size,
-                    Some(Special::Font(FontPick::Family(family))) => style.set_family(family),
-                    _ => {}
+                if let Some(special) = step(&mut style, None, None, change) {
+                    apply_added_special(&mut style, special);
                 }
             }
             if style != text {
+                app.text_font_page = page.and_then(|p| style.font_resource.as_ref().map(|_| (app.views[view].id, p)));
                 app.text_style = style;
             }
         }
@@ -801,15 +839,24 @@ pub(crate) fn apply(ctx: &egui::Context, app: &mut PdfCraftApp, view: usize, tar
     }
 }
 
-pub(crate) fn apply_added_face(ctx: &egui::Context, app: &mut PdfCraftApp, target: crate::files::AddedFontTarget, face: pdfcraft_engine::AddedFont) {
+pub(crate) fn apply_loaded_font(
+    ctx: &egui::Context,
+    app: &mut PdfCraftApp,
+    target: crate::files::AddedFontTarget,
+    resource_page: Option<usize>,
+    set_font: impl FnOnce(&mut AddedText),
+) {
     use crate::files::AddedFontTarget;
     let Some((view, id)) = app.active_ids() else { return };
     match target {
-        AddedFontTarget::Armed => app.text_style.set_document_font(face),
+        AddedFontTarget::Armed => {
+            set_font(&mut app.text_style);
+            app.text_font_page = resource_page.map(|page| (id, page));
+        }
         AddedFontTarget::Draft { page, item } => {
             let Some(draft) = app.views[view].session.content.draft.as_ref().filter(|d| d.page == page && d.index == item) else { return };
             let mut style = draft.style.clone();
-            style.set_document_font(face);
+            set_font(&mut style);
             app.restyle_draft(ctx, view, style);
         }
         AddedFontTarget::Item { page, item } => {
@@ -819,11 +866,12 @@ pub(crate) fn apply_added_face(ctx: &egui::Context, app: &mut PdfCraftApp, targe
                 return;
             };
             let mut style = text.clone();
-            style.set_document_font(face);
+            set_font(&mut style);
             if app.apply_edit(
                 ctx,
                 pdfcraft_engine::Edit::UpdateContent { page, index: item, content: pdfcraft_engine::AddedContent::Text(style.clone()) },
             ) {
+                app.text_font_page = resource_page.map(|page| (id, page));
                 app.text_style = AddedText { text: String::new(), rect: [0.0; 4], aligns: Vec::new(), ..style };
             }
         }
@@ -1077,5 +1125,98 @@ mod tests {
         let pick = vec![set(FormatTextChange::Paragraph(ParagraphChange::Align(PanelAlign::Center)))];
         apply(&egui::Context::default(), &mut app, 0, Target::Draft(Box::new(draft)), &pick);
         assert_eq!(item(&app).align, TextAlign::Center);
+    }
+
+    #[test]
+    fn custom_document_font_applies_to_added_text_draft_and_armed_style() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_text();
+        let id = app.views[0].id;
+        assert!(
+            app.session
+                .apply(id, pdfcraft_engine::Edit::RegisterTextFont { page: 0, bytes: std::sync::Arc::new(pdfcraft_fonts::INTER_REGULAR.to_vec()) })
+                .is_ok()
+        );
+        let font = app
+            .session
+            .get(id)
+            .unwrap()
+            .text_editor_fonts(0)
+            .into_iter()
+            .find(|f| !f.resource.starts_with("PCApproved") && !f.choice_only)
+            .expect("registered font");
+        let sources = vec![(font.resource.clone(), font.face.clone())];
+
+        // Picking a document font on a selected added item sets font_resource, clears bold/italic,
+        // and records one undoable edit.
+        let depth = undo_depth(&app);
+        let mut bold_text = item(&app);
+        bold_text.bold = true;
+        let pick = vec![set(FormatTextChange::HostFont(FontPick::Resource(font.resource.clone()).key()))];
+        apply(&ctx, &mut app, 0, Target::Added { page: 0, index: 0, text: bold_text }, &pick);
+        let updated = item(&app);
+        assert_eq!(updated.font_resource.as_deref(), Some(font.resource.as_str()));
+        assert!(!updated.bold && !updated.italic);
+        assert_eq!(app.text_style.font_resource.as_deref(), Some(font.resource.as_str()));
+        assert_eq!(undo_depth(&app), depth + 1);
+
+        // Values and unsupported reflect the custom document font.
+        let target = Target::Added { page: 0, index: 0, text: updated.clone() };
+        let v = values(&target, None, &sources);
+        assert_eq!(v.character.family.as_deref(), Some(font.face.as_str()));
+        assert_eq!(v.font, Some(FontPick::Resource(font.resource.clone())));
+        let disabled = unsupported(&target);
+        assert!(disabled.iter().any(|(c, _)| *c == FormatControl::Bold));
+        assert!(disabled.iter().any(|(c, _)| *c == FormatControl::Italic));
+
+        // Picking a standard family clears font_resource.
+        let std_pick = vec![set(FormatTextChange::HostFont(FontPick::Family(FontFamily::Times).key()))];
+        apply(&ctx, &mut app, 0, Target::Added { page: 0, index: 0, text: updated }, &std_pick);
+        assert_eq!(item(&app).font_resource, None);
+        assert_eq!(item(&app).family, FontFamily::Times);
+
+        // Picking a document font on an open draft with Greek text unblocks and applies it.
+        let mut draft = open_draft(&mut app);
+        draft.text = "γραφή φ".into();
+        app.views[0].session.content.draft = Some(draft.clone());
+        assert!(app.views[0].session.content.blocked().is_some(), "standard font blocks Greek phi");
+        apply(&ctx, &mut app, 0, Target::Draft(Box::new(draft)), &pick);
+        assert_eq!(app.views[0].session.content.blocked(), None, "custom font unblocks Greek phi");
+        assert_eq!(item(&app).text, "γραφή φ");
+        assert_eq!(item(&app).font_resource.as_deref(), Some(font.resource.as_str()));
+
+        // Picking a document font while Add text is armed sets app.text_style.
+        app.text_style.font_resource = None;
+        let armed = app.text_style.clone();
+        apply(&ctx, &mut app, 0, Target::Armed(armed), &pick);
+        assert_eq!(app.text_style.font_resource.as_deref(), Some(font.resource.as_str()));
+    }
+
+    #[test]
+    fn loaded_text_font_applies_to_armed_draft_and_selected_added_text() {
+        let ctx = egui::Context::default();
+        let font_file = || vec![("Inter-Regular.ttf".into(), pdfcraft_fonts::INTER_REGULAR.to_vec())];
+
+        // Armed Add text (nothing selected, no draft).
+        let mut app = app_with_text();
+        app.use_files(&ctx, crate::files::FilePurpose::TextFont { page: 0, index: None }, font_file());
+        let armed_res = app.text_style.font_resource.clone().expect("armed style gets loaded font");
+
+        // Selected added text.
+        let mut app = app_with_text();
+        app.views[0].session.content.selected = Some((0, 0));
+        app.use_files(&ctx, crate::files::FilePurpose::TextFont { page: 0, index: None }, font_file());
+        assert_eq!(item(&app).font_resource.as_deref(), Some(armed_res.as_str()));
+        assert_eq!(app.text_style.font_resource.as_deref(), Some(armed_res.as_str()));
+
+        // Open draft.
+        let mut app = app_with_text();
+        let mut draft = open_draft(&mut app);
+        draft.text = "φ".into();
+        app.views[0].session.content.draft = Some(draft);
+        app.use_files(&ctx, crate::files::FilePurpose::TextFont { page: 0, index: None }, font_file());
+        assert_eq!(app.views[0].session.content.draft.as_ref().and_then(|d| d.style.font_resource.as_deref()), Some(armed_res.as_str()));
+        assert_eq!(item(&app).text, "φ");
+        assert_eq!(item(&app).font_resource.as_deref(), Some(armed_res.as_str()));
     }
 }

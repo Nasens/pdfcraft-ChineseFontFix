@@ -219,6 +219,8 @@ pub struct AddedText {
     pub align: Align,
     /// Extra space after every character, in points: the PDF's character spacing (`Tc`).
     pub char_spacing: f64,
+    /// Explicit page font resource for custom or embedded Unicode fonts (e.g. from `RegisterTextFont`).
+    pub font_resource: Option<String>,
     /// Paragraphs (lines typed with Enter) aligned other than [`AddedText::align`], by index;
     /// `None` and paragraphs past the end follow `align` ([`crate::paragraph_align`]).
     pub aligns: Vec<Option<Align>>,
@@ -226,6 +228,7 @@ pub struct AddedText {
 
 impl AddedText {
     pub fn set_family(&mut self, family: Family) {
+        self.font_resource = None;
         self.document_font = None;
         self.family = family;
         if family == Family::WenKai {
@@ -239,6 +242,14 @@ impl AddedText {
         self.bold = false;
         self.italic = false;
         self.document_font = Some(face);
+    }
+
+    /// Select an existing page font. The resource determines the face and its style.
+    pub fn set_font_resource(&mut self, resource: String) {
+        self.set_family(Family::Helvetica);
+        self.bold = false;
+        self.italic = false;
+        self.font_resource = Some(resource);
     }
 
     /// Paragraph `i`'s alignment.
@@ -300,6 +311,7 @@ impl Default for AddedText {
             align: Align::Left,
             aligns: Vec::new(),
             char_spacing: 0.0,
+            font_resource: None,
         }
     }
 }
